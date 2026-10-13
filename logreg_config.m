@@ -58,6 +58,10 @@ cfg.protocol = struct( ...
 % ------------------------------------------------------------------
 % Solvers. instanceOptions: [] or a function of the instance constants
 % (see LOGREG_PROBLEM) returning options merged for that instance only.
+% Compared here (decision of the authors): hybridplus_cr, restarted_hybridplus
+% and the reference method lbfgs. dfsane, dprpplus and gnbfgs are listed for
+% completeness but disabled: their papers report no logistic regression
+% application.
 % ------------------------------------------------------------------
 main = benchmark_config();
 pick = @(name) main.solvers(strcmp({main.solvers.name}, name));
@@ -66,7 +70,7 @@ cfg.solvers = struct('name', {}, 'fun', {}, 'enabled', {}, 'options', {}, ...
 for name = {'hybridplus_cr', 'restarted_hybridplus', 'dfsane', 'dprpplus', 'gnbfgs'}
     s = pick(name{1});
     s.instanceOptions = [];
-    s.enabled = true;               % gnbfgs is disabled in the main suite (imported runs)
+    s.enabled = ismember(name{1}, {'hybridplus_cr', 'restarted_hybridplus'});
     cfg.solvers(end+1) = s;
 end
 cfg.solvers(2).instanceOptions = @(c) struct('ell', c.ellAdmissible, 'u', 1);
