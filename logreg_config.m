@@ -20,8 +20,7 @@ function cfg = logreg_config()
 %   (data/libsvm/ in this repository; the folder is not tracked by git).
 %   The data sets are not redistributed with this code.
 %
-%   Settings marked PENDING are proposals awaiting the authors' confirmation
-%   before the runs.
+%   All settings below were fixed by the authors before any run.
 
 root = fileparts(mfilename('fullpath'));
 
@@ -42,9 +41,9 @@ cfg.datasets(end+1) = struct('name', 'news20', 'file', 'news20.binary', ...
 % ------------------------------------------------------------------
 % Problem
 % ------------------------------------------------------------------
-cfg.lambdas = [1e-2, 1e-3, 1e-4];   % PENDING: fixed before any run
+cfg.lambdas = 1e-4;                 % a single value, fixed before any run
 cfg.addIntercept = true;            % column of ones, regularised (decision 2c)
-cfg.relativeTolerance = 1e-6;       % PENDING: success iff ||F(x_k)|| <= 1e-6 ||F(x_0)||
+cfg.relativeTolerance = 1e-6;       % success iff ||F(x_k)|| <= 1e-6 ||F(x_0)||
 
 % ------------------------------------------------------------------
 % Protocol (identical for every solver; tolerance set per instance as
@@ -52,8 +51,8 @@ cfg.relativeTolerance = 1e-6;       % PENDING: success iff ||F(x_k)|| <= 1e-6 ||
 % ------------------------------------------------------------------
 cfg.protocol = struct( ...
     'tolerance', NaN, ...           % replaced per instance by the controller
-    'maxIterations', 1000, ...      % PENDING: same budgets as the main suite
-    'maxFunctionEvaluations', 2000, ...
+    'maxIterations', 5000, ...      % larger than in the main suite: c1/lambda is
+    'maxFunctionEvaluations', 10000, ... % large for lambda = 1e-4 (see instances.csv)
     'recordHistory', true);
 
 % ------------------------------------------------------------------
@@ -67,6 +66,7 @@ cfg.solvers = struct('name', {}, 'fun', {}, 'enabled', {}, 'options', {}, ...
 for name = {'hybridplus_cr', 'restarted_hybridplus', 'dfsane', 'dprpplus', 'gnbfgs'}
     s = pick(name{1});
     s.instanceOptions = [];
+    s.enabled = true;               % gnbfgs is disabled in the main suite (imported runs)
     cfg.solvers(end+1) = s;
 end
 cfg.solvers(2).instanceOptions = @(c) struct('ell', c.ellAdmissible, 'u', 1);

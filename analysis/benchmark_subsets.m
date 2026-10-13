@@ -8,7 +8,7 @@ function subsets = benchmark_subsets(T, cfg)
 %     all            every case
 %     general_capped P1-P10 with n <= dimension cap of a capped solver
 %     spd_capped     P11-P15 with n <= that cap
-%   The *_capped subsets exist only if an enabled solver has an option
+%   The *_capped subsets exist only if a solver present in T has an option
 %   maxDimension < max(cfg.dimensions) (gnbfgs by default). On those
 %   subsets every solver was actually attempted on every case, so they give
 %   the like-for-like comparison including that solver. On the uncapped
@@ -24,8 +24,9 @@ subsets(end+1) = struct('name', 'all', ...
     'description', 'All problems P1-P15', 'mask', true(height(T), 1));
 
 cap = Inf;
-for s = find([cfg.solvers.enabled])
-    if isfield(cfg.solvers(s).options, 'maxDimension')
+for s = 1:numel(cfg.solvers)                 % enabled or imported: present in T
+    if any(T.solver == cfg.solvers(s).name) && ...
+            isfield(cfg.solvers(s).options, 'maxDimension')
         cap = min(cap, cfg.solvers(s).options.maxDimension);
     end
 end

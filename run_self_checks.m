@@ -21,6 +21,7 @@ checks = {
     @check_dfsane
     @check_profile_computation
     @check_pipeline
+    @check_import_runs
     @check_logreg_problem
     @check_lbfgs
     @check_libsvm_reader
@@ -184,9 +185,13 @@ for i = 1:numel(names)
     assert(o.t == 0.95 && strcmp(o.initialStep, 'secant'), ...
         '%s is not configured with t = 0.95 and the secant rule.', names{i});
 end
-assert(isequal({cfg.solvers([cfg.solvers.enabled]).name}, ...
-    {'hybridplus_cr', 'restarted_hybridplus', 'dfsane', 'dprpplus', 'gnbfgs'}), ...
-    'The enabled solvers are not the five solvers of the benchmark (main method first).');
+assert(isequal({cfg.solvers.name}, ...
+    {'hybridplus_cr', 'restarted_hybridplus', 'dfsane', 'dprpplus', 'gnbfgs'}) && ...
+    isequal([cfg.solvers.enabled], [true true true true false]), ...
+    'Expected hybridplus_cr (first), restarted_hybridplus, dfsane, dprpplus enabled and gnbfgs disabled.');
+assert(isequal(cfg.importRuns.solvers, {'gnbfgs'}) && ...
+    endsWith(cfg.importRuns.sourceFile, fullfile('results', 'raw_runs.csv')), ...
+    'gnbfgs runs are not imported from results/raw_runs.csv.');
 assert(~strcmp(cfg.outputDirectory, fullfile(fileparts(which('benchmark_config')), 'results')), ...
     'benchmark_config must not write into results/ (the earlier run).');
 o = cfg.solvers(strcmp({cfg.solvers.name}, 'dfsane')).options;
@@ -285,6 +290,7 @@ end
 function check_pipeline()
 cfg = benchmark_config();
 cfg.startIds = [1 8 9];
+cfg.solvers(strcmp({cfg.solvers.name}, 'gnbfgs')).enabled = true;   % test every solver
 cfg.solvers(strcmp({cfg.solvers.name}, 'gnbfgs')).options.maxDimension = 11;
 cfg.dimensions = [10 12];            % gnbfgs runs at n = 10 only
 cfg.verbose = false;
@@ -318,6 +324,55 @@ for i = 1:numel(required)
     assert(exist(fullfile(cfg.outputDirectory, required{i}), 'file') == 2, ...
         'Missing output %s.', required{i});
 end
+end
+
+function check_import_runs()
+root = fullfile(tempdir, sprintf('rhp_import_%s', ...
+    char(datetime('now', 'Format', 'yyyyMMddHHmmssSSS'))));
+cleanup = onCleanup(@() rmdir(root, 's'));
+% source: a tiny run of gnbfgs and dprpplus only
+src = benchmark_config();
+src.dimensions = 10; src.problemIds = [5 13]; src.startIds = [1 2];
+for s = 1:numel(src.solvers)
+    src.solvers(s).enabled = ismember(src.solvers(s).name, {'gnbfgs', 'dprpplus'});
+end
+src.verbose = false; src.warmUp = false;
+src.outputDirectory = fullfile(root, 'source');
+srcRaw = benchmark_controller(src);
+% target: import gnbfgs, then run hybridplus_cr
+cfg = src;
+cfg.outputDirectory = fullfile(root, 'target');
+cfg.importRuns = struct('solvers', {{'gnbfgs'}}, 'sourceFile', srcRaw);
+for s = 1:numel(cfg.solvers)
+    cfg.solvers(s).enabled = strcmp(cfg.solvers(s).name, 'hybridplus_cr');
+end
+assert(bm_import_runs(cfg) == 4, 'Expected 4 imported gnbfgs runs.');
+assert(bm_import_runs(cfg) == 0, 'A second import duplicated runs.');
+benchmark_controller(cfg);
+T = load_benchmark_results(fullfile(cfg.outputDirectory, 'raw_runs.csv'));
+S = load_benchmark_results(srcRaw);
+assert(height(T) == 8 && sum(T.solver == "gnbfgs") == 4 && ~any(T.solver == "dprpplus"), ...
+    'Target does not hold 4 imported gnbfgs runs and 4 new hybridplus_cr runs.');
+assert(numel(unique(T.run_id)) == height(T), 'Imported run_ids are not unique.');
+G = T(T.solver == "gnbfgs", :); Sg = S(S.solver == "gnbfgs", :);
+[~, j] = ismember(G.case_id, Sg.case_id);
+assert(isequal(G.iterations, Sg.iterations(j)) && isequal(G.function_evaluations, ...
+    Sg.function_evaluations(j)) && isequal(G.status, Sg.status(j)) && ...
+    all(startsWith(G.message, "[imported from ")), 'Imported rows differ from the source.');
+h = load(fullfile(cfg.outputDirectory, 'histories', 'P13_n10_guess1.mat'), 'caseHistory');
+assert(all(isfield(h.caseHistory, {'gnbfgs', 'hybridplus_cr'})), ...
+    'Histories of imported and new runs were not merged.');
+assert(exist(fullfile(cfg.outputDirectory, 'imported_runs.txt'), 'file') == 2, ...
+    'imported_runs.txt not written.');
+% a different protocol is refused
+bad = cfg; bad.outputDirectory = fullfile(root, 'bad'); bad.protocol.maxIterations = 999;
+threw = false;
+try
+    bm_import_runs(bad);
+catch err
+    threw = strcmp(err.identifier, 'bm:config');
+end
+assert(threw, 'Runs with a different protocol were imported.');
 end
 
 function check_dfsane()

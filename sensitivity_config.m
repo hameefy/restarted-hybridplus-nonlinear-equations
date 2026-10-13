@@ -27,6 +27,7 @@ cfg = benchmark_config();
 root = fileparts(mfilename('fullpath'));
 cfg.outputDirectory = fullfile(root, 'results_sensitivity');
 cfg.saveHistories = false;
+cfg.importRuns = [];               % nothing is imported into this study
 cfg.analysis.historyCases = {};
 cfg.analysis.legendPlacement = struct();
 
