@@ -18,8 +18,14 @@ checks = {
     @check_solvers_small
     @check_dimension_cap
     @check_initial_step_rules
+    @check_dfsane
     @check_profile_computation
     @check_pipeline
+    @check_logreg_problem
+    @check_lbfgs
+    @check_libsvm_reader
+    @check_logreg_pipeline
+    @check_sensitivity_config
     };
 passed = true;
 for i = 1:numel(checks)
@@ -144,7 +150,7 @@ catch err
 end
 assert(threw && oracle.Count == 2, 'Budget not enforced.');
 problem = struct('F', @problem_P05);
-names = {'restarted_hybridplus', 'hybridplus_cr', 'dprpplus', 'gnbfgs'};
+names = {'restarted_hybridplus', 'hybridplus_cr', 'dfsane', 'dprpplus', 'gnbfgs'};
 for i = 1:numel(names)
     res = feval(names{i}, problem, 3 * ones(20, 1), struct('maxFunctionEvaluations', 4));
     assert(res.functionEvaluations <= 4, '%s exceeded the evaluation budget.', names{i});
@@ -178,9 +184,15 @@ for i = 1:numel(names)
     assert(o.t == 0.95 && strcmp(o.initialStep, 'secant'), ...
         '%s is not configured with t = 0.95 and the secant rule.', names{i});
 end
-assert(isequal(sort({cfg.solvers([cfg.solvers.enabled]).name}), ...
-    sort({'restarted_hybridplus', 'hybridplus_cr', 'dprpplus', 'gnbfgs'})), ...
-    'The enabled solvers are not the four solvers of the benchmark.');
+assert(isequal({cfg.solvers([cfg.solvers.enabled]).name}, ...
+    {'hybridplus_cr', 'restarted_hybridplus', 'dfsane', 'dprpplus', 'gnbfgs'}), ...
+    'The enabled solvers are not the five solvers of the benchmark (main method first).');
+assert(~strcmp(cfg.outputDirectory, fullfile(fileparts(which('benchmark_config')), 'results')), ...
+    'benchmark_config must not write into results/ (the earlier run).');
+o = cfg.solvers(strcmp({cfg.solvers.name}, 'dfsane')).options;
+assert(o.sigmaMin == 1e-10 && o.sigmaMax == 1e10 && o.sigma0 == 1 && o.tauMin == 0.1 && ...
+    o.tauMax == 0.5 && o.gamma == 1e-4 && o.M == 10 && o.etaFcn(3, 2) == 2 / 16, ...
+    'dfsane is not configured with the values of La Cruz, Martinez and Raydan (2006).');
 bm_validate_config(cfg);
 bad = cfg; bad.solvers(1).options.tolerance = 1e-3;
 threw = false;
@@ -305,5 +317,253 @@ required = {fullfile('tables', 'summary_by_solver.csv'), ...
 for i = 1:numel(required)
     assert(exist(fullfile(cfg.outputDirectory, required{i}), 'file') == 2, ...
         'Missing output %s.', required{i});
+end
+end
+
+function check_dfsane()
+% (a) F = 2x, x0 = 1: sigma_0 = 1, x1 = 1 - 2 = -1 accepted (f = 4 <= fbar
+%     + eta_0 - gamma f = 4 + 2 - 4e-4); then s = -2, y = -4, sigma_1 = 0.5,
+%     d = -0.5*(-2) = 1 and x2 = 0 exactly: 2 iterations, 3 evaluations.
+res = dfsane(struct('F', @(x) 2 * x), 1, struct('tolerance', 0));
+assert(res.success && res.iterations == 2 && res.functionEvaluations == 3 && ...
+    res.x == 0, 'dfsane does not reproduce the hand-computed example for F = 2x.');
+% (b) safeguard: with sigmaMax = 0.1 the spectral value 0.5 is rejected and,
+%     since ||F(x1)|| = 2 > 1, replaced by 1, so x2 = -1 + 2 = 1 (not 0).
+res = dfsane(struct('F', @(x) 2 * x), 1, struct('tolerance', 0, 'sigmaMax', 0.1, ...
+    'maxIterations', 2));
+assert(isequal(res.history.residualNorm, [2; 2; 2]), ...
+    'dfsane: out-of-range spectral coefficient not replaced as in the paper.');
+% (c) F = -x, x0 = 1: d = -F = 1, x0 + d = 2 is rejected (f = 4 > 1 + 1),
+%     x0 - d = 0 is accepted: 1 iteration, 3 evaluations, x = 0.
+res = dfsane(struct('F', @(x) -x), 1, struct('tolerance', 0));
+assert(res.success && res.iterations == 1 && res.functionEvaluations == 3 && ...
+    res.x == 0, 'dfsane: the negative trial direction is not used as in Step 2.');
+% (d) invalid trial points are rejected and the parabolic step is safeguarded
+res = dfsane(struct('F', @problem_P02), 0.5 * ones(10, 1), struct());
+assert(res.functionEvaluations <= 2000 && res.success == (res.finalResidual <= 1e-6), ...
+    'dfsane violates the protocol on P02.');
+threw = false;
+try
+    dfsane(struct('F', @problem_P13), ones(5, 1), struct('tauMin', 0.6));
+catch err
+    threw = strcmp(err.identifier, 'bm:invalidOptions');
+end
+assert(threw, 'dfsane accepted tauMin >= tauMax.');
+end
+
+function [A, b] = synthetic_logreg_data(seed, m, d)
+rs = RandStream('mt19937ar', 'Seed', seed);
+A = sparse(randn(rs, m, d) .* (rand(rs, m, d) < 0.4));
+b = sign(A * randn(rs, d, 1) + 0.3 * randn(rs, m, 1));
+b(b == 0) = 1;
+end
+
+function check_logreg_problem()
+[A, b] = synthetic_logreg_data(7, 50, 5);
+A = [A, ones(50, 1)];
+lambda = 0.05;
+[problem, C] = logreg_problem(A, b, lambda);
+rs = RandStream('mt19937ar', 'Seed', 3);
+x = randn(rs, 6, 1);
+[phi, g] = problem.objective(x);
+assert(norm(g - problem.F(x)) == 0, 'objective and F disagree.');
+gFd = zeros(6, 1); h = 1e-6;
+for i = 1:6
+    e = zeros(6, 1); e(i) = h;
+    gFd(i) = (problem.objective(x + e) - problem.objective(x - e)) / (2 * h);
+end
+assert(norm(gFd - g) < 1e-7 * max(1, norm(g)), 'F is not the gradient of phi.');
+assert(isfinite(phi), 'phi not finite.');
+% exact Jacobian and the bounds c2 I <= J <= c1Upper I
+z = b .* (A * x);
+s = 1 ./ (1 + exp(z));
+J = full(A' * spdiags(s .* (1 - s), 0, 50, 50) * A) / 50 + lambda * eye(6);
+Jfd = zeros(6);
+for i = 1:6
+    e = zeros(6, 1); e(i) = h;
+    Jfd(:, i) = (problem.F(x + e) - problem.F(x - e)) / (2 * h);
+end
+assert(norm(J - Jfd) < 1e-6, 'Jacobian formula of LOGREG_PROBLEM does not match F.');
+ev = eig((J + J') / 2);
+assert(min(ev) >= C.c2 - 1e-12 && max(ev) <= C.c1Upper + 1e-12, ...
+    'Jacobian eigenvalues outside [c2, c1Upper].');
+assert(C.LUpper >= norm(full(A))^2 / (4 * 50) - 1e-12, 'LUpper is not an upper bound.');
+% admissible clipping: u/ell < 1 + c2/c1 and delta >= c2/2
+ell = C.ellAdmissible;
+assert(ell < 1 && 1 / ell < 1 + C.c2 / C.c1Upper, 'ellAdmissible violates compatibility.');
+assert(C.c2 - C.c1Upper * (1 / ell - 1) >= C.c2 / 2 - 1e-14, 'delta < c2/2.');
+% no overflow for large arguments
+assert(all(isfinite(problem.F(1e3 * ones(6, 1)))) && ...
+    isfinite(problem.objective(-1e3 * ones(6, 1))), 'logistic loss overflows.');
+end
+
+function check_lbfgs()
+[A, b] = synthetic_logreg_data(11, 60, 8);
+[problem, ~] = logreg_problem(A, b, 1e-2);
+x0 = zeros(8, 1);
+% tolerance 1e-8: below about 1e-9 the decrease of phi (about ||g||^2/(2 lambda))
+% is under the rounding level of phi = 0.36, so no value-based line search
+% can certify progress (see the note in LBFGS)
+res = lbfgs(problem, x0, struct('tolerance', 1e-8));
+assert(res.success && res.functionEvaluations <= 2000, ...
+    'lbfgs did not solve a small logistic regression problem (%s).', res.status);
+assert(norm(problem.F(res.x)) <= 1e-8, 'lbfgs: reported success but ||F|| > tol.');
+fprintf('       lbfgs logreg m=60 n=8: it=%d fe=%d res=%.2e\n', res.iterations, ...
+    res.functionEvaluations, res.finalResidual);
+res = lbfgs(problem, x0, struct('maxFunctionEvaluations', 3, 'tolerance', 1e-12));
+assert(strcmp(res.status, 'max_function_evaluations') && res.functionEvaluations <= 3, ...
+    'lbfgs exceeded or mis-reported the evaluation budget.');
+threw = false;
+try
+    lbfgs(struct('F', @problem_P13), ones(5, 1), struct());
+catch err
+    threw = strcmp(err.identifier, 'bm:invalidProblem');
+end
+assert(threw, 'lbfgs ran without problem.objective.');
+% the equation solvers solve the same problem
+for name = {'hybridplus_cr', 'restarted_hybridplus', 'dfsane'}
+    opts = struct('tolerance', 1e-8);
+    if strcmp(name{1}, 'restarted_hybridplus'), opts.ell = 0.99; opts.u = 1; end
+    r = feval(name{1}, problem, x0, opts);
+    assert(r.success, '%s did not solve the small logistic regression problem.', name{1});
+end
+end
+
+function check_libsvm_reader()
+folder = fullfile(tempdir, sprintf('rhp_libsvm_%s', ...
+    char(datetime('now', 'Format', 'yyyyMMddHHmmssSSS'))));
+mkdir(folder);
+cleanup = onCleanup(@() rmdir(folder, 's'));
+file = fullfile(folder, 'tiny');
+fid = fopen(file, 'w');
+fprintf(fid, '1 1:0.5 3:2\n0 2:-1\n\n+1 3:4 4:1e-1\r\n');
+fclose(fid);
+[A, b, info] = read_libsvm(file);
+assert(isequal(full(A), [0.5 0 2 0; 0 -1 0 0; 0 0 4 0.1]) && isequal(b, [1; -1; 1]), ...
+    'read_libsvm parsed the test file incorrectly.');
+assert(info.m == 3 && info.d == 4 && strcmp(info.labelMap, '{0,1} -> {-1,+1}'), ...
+    'read_libsvm info wrong.');
+assert(exist([file '.mat'], 'file') == 2, 'read_libsvm did not write its cache.');
+[A2, b2] = read_libsvm(file);
+assert(isequal(A2, A) && isequal(b2, b), 'read_libsvm cache differs from the parsed data.');
+end
+
+function write_libsvm(file, A, b)
+fid = fopen(file, 'w');
+for i = 1:size(A, 1)
+    [~, j, v] = find(A(i, :));
+    fprintf(fid, '%+d', b(i));
+    fprintf(fid, ' %d:%.17g', [j; v]);
+    fprintf(fid, '\n');
+end
+fclose(fid);
+end
+
+function check_logreg_pipeline()
+folder = fullfile(tempdir, sprintf('rhp_logreg_%s', ...
+    char(datetime('now', 'Format', 'yyyyMMddHHmmssSSS'))));
+mkdir(folder);
+cleanup = onCleanup(@() rmdir(folder, 's'));
+[A1, b1] = synthetic_logreg_data(21, 80, 7);
+[A2, b2] = synthetic_logreg_data(22, 40, 12);
+write_libsvm(fullfile(folder, 'one'), A1, b1);
+write_libsvm(fullfile(folder, 'two'), A2, b2);
+cfg = logreg_config();
+cfg.dataDirectory = folder;
+cfg.datasets = struct('name', {'one', 'two'}, 'file', {'one', 'two'}, ...
+    'source', {'synthetic', 'synthetic'});
+cfg.lambdas = [1e-1, 1e-2];
+cfg.verbose = false;
+cfg.outputDirectory = fullfile(folder, 'out');
+cfg.analysis.historyCases = {'LR_one_lambda1e-02'};
+write_protocol(cfg);
+rawFile = logreg_controller(cfg);
+T = load_benchmark_results(rawFile);
+nSolvers = sum([cfg.solvers.enabled]);
+assert(height(T) == 2 * 2 * nSolvers, 'Logreg pipeline produced %d rows, expected %d.', ...
+    height(T), 4 * nSolvers);
+assert(~any(T.status == "implementation_error"), 'Implementation error: %s', ...
+    strjoin(T.message(T.status == "implementation_error"), ' | '));
+I = readtable(fullfile(cfg.outputDirectory, 'instances.csv'), 'TextType', 'string');
+[~, ii] = ismember(T.case_id, I.case_id);
+assert(all(abs(T.tolerance - 1e-6 * I.norm_F0(ii)) <= 1e-15 * I.norm_F0(ii)), ...
+    'Logreg tolerance is not relative to ||F(x0)||.');
+assert(all(I.n == [8; 8; 13; 13]), 'Intercept column not added.');
+logreg_controller(cfg);
+assert(height(load_benchmark_results(rawFile)) == height(T), 'Logreg resume duplicated runs.');
+export_logreg_outputs(cfg);
+required = {'protocol.txt', 'instances.csv', fullfile('tables', 'logreg_instances.tex'), ...
+    fullfile('tables', 'logreg_results.tex'), fullfile('tables', 'logreg_summary.csv'), ...
+    fullfile('tables', 'logreg_results.csv'), ...
+    fullfile('profiles', 'profile_all_function_evaluations.pdf'), ...
+    fullfile('histories_plots', 'history_LR_one_lambda1e-02.pdf')};
+for i = 1:numel(required)
+    assert(exist(fullfile(cfg.outputDirectory, required{i}), 'file') == 2, ...
+        'Missing logreg output %s.', required{i});
+end
+end
+
+function check_sensitivity_config()
+cfg = sensitivity_config();
+bm_validate_config(cfg);
+main = benchmark_config();
+assert(numel(cfg.solvers) == 25 && numel(cfg.sensitivity) == 25, ...
+    'Sensitivity study does not have 25 variants.');
+assert(~strcmp(cfg.outputDirectory, main.outputDirectory), ...
+    'Sensitivity study would write into the main results folder.');
+base = main.solvers(strcmp({main.solvers.name}, 'hybridplus_cr')).options;
+for v = 1:numel(cfg.solvers)
+    o = cfg.solvers(v).options;
+    names = fieldnames(o);
+    changed = {};
+    for i = 1:numel(names)
+        a = o.(names{i});
+        if isfield(base, names{i})
+            c = base.(names{i});
+            if isa(a, 'function_handle'), a = func2str(a); c = func2str(c); end
+            if ~isequal(a, c), changed{end+1} = names{i}; end %#ok<AGROW>
+        else
+            changed{end+1} = names{i}; %#ok<AGROW>
+        end
+    end
+    factor = cfg.sensitivity(v).factor;
+    switch factor
+        case 'baseline'
+            ok = isempty(changed) && isequal(cfg.solvers(v).fun, @hybridplus_cr);
+        case 'clipping'
+            ok = isempty(setdiff(changed, {'ell', 'u'})) && ...
+                isequal(cfg.solvers(v).fun, @restarted_hybridplus);
+        otherwise
+            map = struct('t', 't', 'sigma', 'sigma', 'rho', 'rho', 'tau', 'tauFcn', ...
+                'initialStep', 'initialStep');
+            ok = isequal(changed, {map.(factor)}) && isequal(cfg.solvers(v).fun, @hybridplus_cr);
+    end
+    assert(ok, 'Variant %s changes more than its factor (%s).', cfg.solvers(v).name, ...
+        strjoin(changed, ', '));
+end
+compat = [cfg.sensitivity(strcmp({cfg.sensitivity.factor}, 'clipping')).compatible];
+assert(isequal(compat, [true true false false false false false]), ...
+    'Compatibility flags of the clipping grid are wrong.');
+% tiny run of the controller and the report
+keep = ismember({cfg.solvers.name}, {'cr', 'cr_t0p5', 'cr_t0p9', 'rhp_l0p95_u1', 'rhp_l0p5_u2'});
+cfg.solvers = cfg.solvers(keep);
+cfg.sensitivity = cfg.sensitivity(keep);
+cfg.dimensions = 10;
+cfg.problemIds = [5 13];
+cfg.startIds = [1 2];
+cfg.verbose = false;
+cfg.outputDirectory = fullfile(tempdir, sprintf('rhp_sens_%s', ...
+    char(datetime('now', 'Format', 'yyyyMMddHHmmssSSS'))));
+cleanup = onCleanup(@() rmdir(cfg.outputDirectory, 's'));
+benchmark_controller(cfg);
+generate_sensitivity_report(cfg.outputDirectory, cfg);
+S = readtable(fullfile(cfg.outputDirectory, 'sensitivity', 'sensitivity_summary.csv'), ...
+    'TextType', 'string');
+assert(height(S) == 5 && S.geomean_ratio_evaluations(S.variant == "cr") == 1, ...
+    'Sensitivity summary malformed.');
+for f = ["t", "clipping"]
+    assert(exist(fullfile(cfg.outputDirectory, 'sensitivity', ...
+        sprintf('profile_%s_function_evaluations.pdf', f)), 'file') == 2, ...
+        'Missing sensitivity profile for %s.', f);
 end
 end

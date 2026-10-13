@@ -27,12 +27,25 @@ fprintf(fid, 'CPU cores (physical, MATLAB): %d\n', feature('numcores'));
 fprintf(fid, 'maxNumCompThreads: %d\n', maxNumCompThreads);
 fprintf(fid, 'CPU: %s\n', cpu_description());
 fprintf(fid, '\n[Suite]\n');
-fprintf(fid, 'Dimensions: %s\n', mat2str(cfg.dimensions));
-fprintf(fid, 'Problems: %s\n', mat2str(cfg.problemIds));
-fprintf(fid, 'Starts: %s (guess8 excluded for P02)\n', mat2str(cfg.startIds));
-fprintf(fid, 'Random starts: RandStream(''mt19937ar'', ''Seed'', %d + n); guess9 then guess10\n', cfg.seed);
-fprintf(fid, '\n[Protocol, identical for all solvers]\n');
-fprintf(fid, 'Success iff ||F(x_k)||_2 <= %g\n', cfg.protocol.tolerance);
+if isfield(cfg, 'datasets')                       % LOGREG_CONFIG
+    fprintf(fid, 'l2-regularised logistic regression, F = grad phi, x0 = 0\n');
+    fprintf(fid, 'Data directory: %s\n', cfg.dataDirectory);
+    for d = 1:numel(cfg.datasets)
+        fprintf(fid, 'Data set %s: file %s (LIBSVM %s)\n', cfg.datasets(d).name, ...
+            cfg.datasets(d).file, cfg.datasets(d).source);
+    end
+    fprintf(fid, 'lambda: %s\n', mat2str(cfg.lambdas));
+    fprintf(fid, 'Intercept column (regularised): %d\n', cfg.addIntercept);
+    fprintf(fid, '\n[Protocol, identical for all solvers]\n');
+    fprintf(fid, 'Success iff ||F(x_k)||_2 <= %g * ||F(x_0)||_2\n', cfg.relativeTolerance);
+else
+    fprintf(fid, 'Dimensions: %s\n', mat2str(cfg.dimensions));
+    fprintf(fid, 'Problems: %s\n', mat2str(cfg.problemIds));
+    fprintf(fid, 'Starts: %s (guess8 excluded for P02)\n', mat2str(cfg.startIds));
+    fprintf(fid, 'Random starts: RandStream(''mt19937ar'', ''Seed'', %d + n); guess9 then guess10\n', cfg.seed);
+    fprintf(fid, '\n[Protocol, identical for all solvers]\n');
+    fprintf(fid, 'Success iff ||F(x_k)||_2 <= %g\n', cfg.protocol.tolerance);
+end
 fprintf(fid, 'Max iterations: %d; max residual evaluations: %d\n', ...
     cfg.protocol.maxIterations, cfg.protocol.maxFunctionEvaluations);
 fprintf(fid, 'Every call of F counts (initial point, rejected trials, probes).\n');
@@ -42,6 +55,9 @@ fprintf(fid, '\n[Solvers]\n');
 for s = 1:numel(cfg.solvers)
     fprintf(fid, '%s (enabled = %d): %s\n', cfg.solvers(s).name, ...
         cfg.solvers(s).enabled, func2str(cfg.solvers(s).fun));
+    if isfield(cfg.solvers(s), 'instanceOptions') && ~isempty(cfg.solvers(s).instanceOptions)
+        fprintf(fid, '    per-instance options = %s\n', func2str(cfg.solvers(s).instanceOptions));
+    end
     names = fieldnames(cfg.solvers(s).options);
     for i = 1:numel(names)
         v = cfg.solvers(s).options.(names{i});

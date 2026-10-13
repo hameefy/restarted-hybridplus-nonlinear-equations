@@ -9,3 +9,6 @@ Thumbs.db
 desktop.ini
 # Local pilot or scratch runs (the published results are in results/)
 results_*/
+
+# Third-party data sets (download them; see logreg_config.m). Not redistributed.
+data/
