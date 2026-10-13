@@ -7,7 +7,9 @@ function rawFile = logreg_controller(cfg)
 %   x0 = 0. Results go to <cfg.outputDirectory>/raw_runs.csv with the same
 %   columns as the main benchmark (group "logreg", problem = data set,
 %   start = "zero"), and the constants of every instance to
-%   <cfg.outputDirectory>/instances.csv.
+%   <cfg.outputDirectory>/instances.csv, including dense_matrix_GiB =
+%   8 n^2 / 2^30, the memory of one dense n-by-n matrix (the reason for the
+%   dimension cap of gnbfgs).
 %
 %   Stopping rule: success iff ||F(x_k)|| <= cfg.relativeTolerance *
 %   ||F(x_0)||, within the budgets of cfg.protocol. Since x_0 is the same
@@ -47,7 +49,7 @@ for dsIndex = 1:numel(cfg.datasets)
         tolerance = cfg.relativeTolerance * normF0;
         instances(end+1, :) = {caseId, ds.name, info.m, n, C.nnz, lambda, ...
             C.c2, C.LUpper, C.c1Upper, C.c1Upper / C.c2, C.LEstimate, ...
-            C.ellAdmissible, normF0, tolerance}; %#ok<AGROW>
+            C.ellAdmissible, normF0, tolerance, 8 * n^2 / 2^30}; %#ok<AGROW>
 
         caseHistory = struct();
         for s = 1:numel(solvers)
@@ -88,7 +90,7 @@ end
 
 I = cell2table(instances, 'VariableNames', {'case_id', 'dataset', 'm', 'n', ...
     'nnz', 'lambda', 'c2', 'L_upper', 'c1_upper', 'kappa_upper', 'L_estimate', ...
-    'ell_admissible', 'norm_F0', 'tolerance'});
+    'ell_admissible', 'norm_F0', 'tolerance', 'dense_matrix_GiB'});
 writetable(I, fullfile(outDir, 'instances.csv'));
 if cfg.verbose
     fprintf('Logistic regression benchmark finished: %d instances.\n', height(I));

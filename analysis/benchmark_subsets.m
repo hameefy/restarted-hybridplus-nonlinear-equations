@@ -8,6 +8,7 @@ function subsets = benchmark_subsets(T, cfg)
 %     all            every case
 %     general_capped P1-P10 with n <= dimension cap of a capped solver
 %     spd_capped     P11-P15 with n <= that cap
+%     logreg_capped  logistic regression instances with n <= that cap
 %   The *_capped subsets exist only if a solver present in T has an option
 %   maxDimension < max(cfg.dimensions) (gnbfgs by default). On those
 %   subsets every solver was actually attempted on every case, so they give
@@ -37,6 +38,9 @@ if isfinite(cap) && cap < max(cfg.dimensions)
     subsets(end+1) = struct('name', 'spd_capped', 'description', ...
         sprintf('SPD problems P11-P15, n <= %g', cap), ...
         'mask', T.group == "spd" & T.dimension <= cap);
+    subsets(end+1) = struct('name', 'logreg_capped', 'description', ...
+        sprintf('Logistic regression, n <= %g', cap), ...
+        'mask', T.group == "logreg" & T.dimension <= cap);
 end
 subsets = subsets(arrayfun(@(s) any(s.mask), subsets));
 end

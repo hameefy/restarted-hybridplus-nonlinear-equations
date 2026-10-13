@@ -58,10 +58,14 @@ cfg.protocol = struct( ...
 % ------------------------------------------------------------------
 % Solvers. instanceOptions: [] or a function of the instance constants
 % (see LOGREG_PROBLEM) returning options merged for that instance only.
-% Compared here (decision of the authors): hybridplus_cr, restarted_hybridplus
-% and the reference method lbfgs. dfsane, dprpplus and gnbfgs are listed for
-% completeness but disabled: their papers report no logistic regression
-% application.
+% All solvers of the main suite are compared, with the same parameters, plus
+% the reference method lbfgs (decision of the authors).
+% Limitation of gnbfgs: it stores and updates a dense n-by-n matrix
+% (8 n^2 bytes; column dense_matrix_GiB of instances.csv), so, as in the
+% main suite, it is attempted only for n <= 11500 (a9a and w8a here). On
+% the other data sets it is recorded as 'not_run_dimension_cap' ("NR" in
+% the tables); the profiles over all instances count NR as a failure, and
+% the subset logreg_capped (n <= 11500) gives the like-for-like comparison.
 % ------------------------------------------------------------------
 main = benchmark_config();
 pick = @(name) main.solvers(strcmp({main.solvers.name}, name));
@@ -70,7 +74,7 @@ cfg.solvers = struct('name', {}, 'fun', {}, 'enabled', {}, 'options', {}, ...
 for name = {'hybridplus_cr', 'restarted_hybridplus', 'dfsane', 'dprpplus', 'gnbfgs'}
     s = pick(name{1});
     s.instanceOptions = [];
-    s.enabled = ismember(name{1}, {'hybridplus_cr', 'restarted_hybridplus'});
+    s.enabled = true;               % gnbfgs is disabled in the main suite (imported runs)
     cfg.solvers(end+1) = s;
 end
 cfg.solvers(2).instanceOptions = @(c) struct('ell', c.ellAdmissible, 'u', 1);
