@@ -12,9 +12,10 @@ function generate_sensitivity_report(resultsDir, cfg)
 %     profile_<factor>_<metric>.pdf/.png/.csv  Dolan-More profiles of the
 %         baseline and the variants of one factor on all instances, for
 %         iterations and evaluations of F.
-%   The baseline is the variant with factor 'baseline' (hybridplus_cr with
-%   its default parameters). Elapsed times are not summarised: the study
-%   is about robustness and evaluation counts.
+%   The baseline is the variant with factor 'baseline' (restarted
+%   hybridplus with its default parameters; hybridplus_cr in the first
+%   study). Elapsed times are not summarised: the study is about robustness
+%   and evaluation counts.
 
 T = load_benchmark_results(fullfile(resultsDir, 'raw_runs.csv'));
 outDir = fullfile(resultsDir, 'sensitivity');
@@ -104,8 +105,11 @@ end
 function s = tex_level(level)
 s = regexprep(level, '^t = ', '$t$ = ');
 s = strrep(s, 'tau_k', '$\tau_k$');
+s = strrep(s, 'eta_k', '$\eta_k$');
 s = regexprep(s, '\(k\+1\)\^\{-2\}', '$(k+1)^{-2}$');
+s = regexprep(s, '\(k\+1\)\^-2', '$(k+1)^{-2}$');
 s = regexprep(s, '2\^\{-k\}', '$2^{-k}$');
+s = regexprep(s, '2\^-k', '$2^{-k}$');
 s = strrep(s, 'sigma', '$\sigma$');
 s = strrep(s, 'rho', '$\rho$');
 end

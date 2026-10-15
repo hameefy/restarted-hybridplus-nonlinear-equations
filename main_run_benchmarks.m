@@ -7,25 +7,29 @@
 %
 %   Steps
 %   1. Add the framework to the path.
-%   2. Load and validate the configuration (benchmark_config.m).
-%   3. Record the environment and every setting (results/protocol.txt).
-%   4. Import the runs of solvers listed in cfg.importRuns (gnbfgs) from
-%      results/ (BM_IMPORT_RUNS), then run all enabled solvers on all cases
-%      (results_main/raw_runs.csv, results_main/histories/*.mat).
+%   2. Check that HYBRIDPLUS_PARAMETERS holds the values selected by
+%      RUN_TUNING (BM_REQUIRE_TUNED_PARAMETERS); stop otherwise.
+%   3. Load and validate the configuration (benchmark_config.m).
+%   4. Record the environment and every setting (protocol.txt).
+%   5. Import the runs of the solvers listed in cfg.importRuns (dfsane and
+%      dprpplus from results_main/, gnbfgs from results/; BM_IMPORT_RUNS),
+%      then run the enabled solvers (restarted_hybridplus,
+%      ds_restarted_hybridplus) on all cases
+%      (results_main_tuned/raw_runs.csv, histories/*.mat).
 %      Interrupted runs resume automatically.
-%   5. Build tables, performance profiles and history plots from the raw
-%      file only (results_main/tables, profiles, histories_plots).
+%   6. Build tables, performance profiles and history plots from the raw
+%      file only (results_main_tuned/tables, profiles, histories_plots).
 %
-%   Order of work:
-%     a. run_self_checks          software tests (a few minutes)
-%     b. main_run_benchmarks      hybridplus_cr, restarted_hybridplus,
-%                                 dfsane, dprpplus (+ imported gnbfgs)
-%                                 -> results_main/
+%   Order of work (see README):
+%     run_self_checks, run_tuning, (copy the selection into
+%     hybridplus_parameters.m), run_self_checks, main_run_benchmarks,
+%     run_logreg_benchmarks, run_sensitivity.
 %   To run a subset, edit the configuration after loading it, e.g.
 %       cfg.dimensions = [6500 11500];
 %       cfg.problemIds = 11:15;
 
 setup_paths();
+bm_require_tuned_parameters();
 cfg = benchmark_config();
 bm_validate_config(cfg);
 
@@ -35,7 +39,7 @@ write_protocol(cfg);
 nImported = bm_import_runs(cfg);
 if nImported > 0
     fprintf('Imported %d earlier run(s) of %s (see imported_runs.txt).\n', nImported, ...
-        strjoin(cfg.importRuns.solvers, ', '));
+        strjoin([cfg.importRuns.solvers], ', '));
 end
 rawFile = benchmark_controller(cfg);
 fprintf('Raw results: %s\n', rawFile);

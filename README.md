@@ -14,6 +14,30 @@ The framework uses `exportgraphics`, `groupcounts`, `yline` and string tables, s
 
 **Licence:** MIT (see `LICENSE`).
 
+## 0. Resubmission workflow (October 2026)
+
+> This section supersedes the rest of the README where they differ; the full README update follows when the results are final.
+
+**Names.** From 15 Oct 2026 the main method, restarted hybridplus with B_k = I, is `restarted_hybridplus` (formerly `hybridplus_cr`). The diagonally scaled generalisation is `ds_restarted_hybridplus` (formerly `restarted_hybridplus`). The folders `results/`, `results_main/`, `results_sensitivity/`, `results_logreg/` and `results_logreg_timing/` use the old names and were produced by commit `a2c822c` or earlier.
+
+**Parameters.** `hybridplus_parameters.m` is the single source of the parameters of both methods. It holds the first-round values until the second tuning round has been run and its selection copied in.
+
+**Order of the runs** (with the repository folder as the current folder):
+
+| step | command | output | notes |
+|---|---|---|---|
+| 1 | `run_self_checks` | — | must print "All self checks passed." |
+| 2 | `run_tuning` | `results_tuning2/` | stage 1: 576 combinations of restarted_hybridplus; stage 2: 4 compatible clipping intervals of ds_restarted_hybridplus; training dimensions 1500, 3000, 100000, 300000 (P1–P15, all starts). Resumes if interrupted. |
+| 3 | copy `results_tuning2/selected_parameters.txt` into `hybridplus_parameters.m` | — | sets `P.round = 'round2'` |
+| 4 | `run_self_checks` | — | again, with the tuned values |
+| 5 | `main_run_benchmarks` | `results_main_tuned/` | runs the two hybridplus methods; imports dfsane and dprpplus from `results_main/` and gnbfgs from `results/` |
+| 6 | `run_logreg_benchmarks` | `results_logreg_tuned/` | runs the two hybridplus methods (3 timing repeats); imports dfsane, dprpplus, gnbfgs and lbfgs from `results_logreg_timing/` |
+| 7 | `run_sensitivity` | `results_sensitivity_tuned/` | 28 one-factor variants around the tuned values |
+
+Steps 5–7 stop with an error unless `hybridplus_parameters.m` agrees with `results_tuning2/selected_parameters.mat` (`bm_require_tuned_parameters`).
+
+**Selection rule of the tuning** (fixed before any run; `analysis/select_tuning_candidate.m`): let N be the number of training cases (596) and S* the largest number solved by a candidate. Keep the candidates that solve at least S* − ⌊0.01 N⌋ cases. Among them, choose the one with the fewest residual evaluations in total on the cases solved by all of them. Remaining ties go to the fewest parameters changed from the first-round values, then to grid order.
+
 ## 1. Quick start
 
 **The results reported in the paper are in `results/`.** To regenerate their tables and figures without rerunning anything:

@@ -12,10 +12,19 @@ missing = setdiff(required, fieldnames(cfg));
 if ~isempty(missing)
     error('bm:config', 'Configuration is missing field(s): %s.', strjoin(missing, ', '));
 end
-if ~isfield(cfg, 'initialStepRule') || ~ischar(cfg.initialStepRule) || ...
-        ~ismember(cfg.initialStepRule, {'unit', 'secant', 'fd'})
-    error('bm:config', ['cfg.initialStepRule must be ''unit'', ''secant'' or ', ...
-        '''fd'' (see benchmark_config.m).']);
+if isfield(cfg, 'importRuns') && ~isempty(cfg.importRuns)
+    if ~isstruct(cfg.importRuns) || ~all(isfield(cfg.importRuns, {'solvers', 'sourceFile'}))
+        error('bm:config', 'cfg.importRuns must be a struct array with fields solvers and sourceFile.');
+    end
+    imported = [cfg.importRuns.solvers];
+    if numel(unique(imported)) ~= numel(imported)
+        error('bm:config', 'A solver is imported from more than one source.');
+    end
+    enabledNames = {cfg.solvers([cfg.solvers.enabled]).name};
+    if any(ismember(imported, enabledNames))
+        error('bm:config', 'Solver(s) %s are both imported and enabled.', ...
+            strjoin(intersect(imported, enabledNames), ', '));
+    end
 end
 if isempty(cfg.dimensions) || any(cfg.dimensions < 1) || ...
         any(cfg.dimensions ~= floor(cfg.dimensions))

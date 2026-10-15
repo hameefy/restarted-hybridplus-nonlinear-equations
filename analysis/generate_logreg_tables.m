@@ -6,7 +6,7 @@ function generate_logreg_tables(resultsDir, cfg)
 %   into RESULTSDIR/tables:
 %     logreg_instances.csv / .tex  data set, m, n, nnz, lambda, the bound
 %         c1_upper, kappa_upper = c1_upper/lambda and the clipping bound
-%         ell_admissible used by restarted_hybridplus (u = 1);
+%         ell_admissible used by ds_restarted_hybridplus (u = 1);
 %     logreg_results.csv           one row per instance and solver;
 %     logreg_results.tex           per instance: Iter, FuncEvals and time for
 %         every solver ("F" = failure, "NR" = not run, dimension cap);

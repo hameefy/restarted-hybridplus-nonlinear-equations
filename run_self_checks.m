@@ -27,6 +27,9 @@ checks = {
     @check_libsvm_reader
     @check_logreg_pipeline
     @check_sensitivity_config
+    @check_tuning_config
+    @check_tuning_selection
+    @check_run_tuning_and_guard
     };
 passed = true;
 for i = 1:numel(checks)
@@ -131,9 +134,9 @@ function check_scalar_example()
 problem = struct('F', @(x) 1.5 * x);
 opts = struct('tolerance', 0, 'ell', 1, 'u', 1.5, 'rho', 0.5, 'sigma', 0.1, ...
     'tauFcn', @(k) 0.1 * 2.^(-k), 't', 0.5, 'initialStep', 'unit');
-res = restarted_hybridplus(problem, 1, opts);
+res = ds_restarted_hybridplus(problem, 1, opts);
 assert(res.success && res.iterations == 2 && res.restarts == 1 && res.x == 0, ...
-    'Restarted hybridplus does not reproduce the scalar example (x1=-0.5, restart, x2=0).');
+    'DS restarted hybridplus does not reproduce the scalar example (x1=-0.5, restart, x2=0).');
 assert(isequal(res.history.residualNorm, [1.5; 0.75; 0]) && ...
     isequal(res.history.restarted, [false; false; true]), 'Scalar example history mismatch.');
 end
@@ -151,7 +154,7 @@ catch err
 end
 assert(threw && oracle.Count == 2, 'Budget not enforced.');
 problem = struct('F', @problem_P05);
-names = {'restarted_hybridplus', 'hybridplus_cr', 'dfsane', 'dprpplus', 'gnbfgs'};
+names = {'restarted_hybridplus', 'ds_restarted_hybridplus', 'dfsane', 'dprpplus', 'gnbfgs'};
 for i = 1:numel(names)
     res = feval(names{i}, problem, 3 * ones(20, 1), struct('maxFunctionEvaluations', 4));
     assert(res.functionEvaluations <= 4, '%s exceeded the evaluation budget.', names{i});
@@ -177,23 +180,29 @@ catch err
 end
 assert(threw, 't = 1 was not rejected.');
 cfg = benchmark_config();
-assert(strcmp(cfg.initialStepRule, 'secant') && cfg.t == 0.95, ...
-    'benchmark_config does not use the secant rule and t = 0.95.');
-names = {'restarted_hybridplus', 'hybridplus_cr'};
-for i = 1:numel(names)
-    o = cfg.solvers(strcmp({cfg.solvers.name}, names{i})).options;
-    assert(o.t == 0.95 && strcmp(o.initialStep, 'secant'), ...
-        '%s is not configured with t = 0.95 and the secant rule.', names{i});
+P = hybridplus_parameters();
+for withClipping = [false true]
+    name = 'restarted_hybridplus';
+    if withClipping, name = 'ds_restarted_hybridplus'; end
+    o = cfg.solvers(strcmp({cfg.solvers.name}, name)).options;
+    ref = hybridplus_options(P, withClipping);
+    fields = fieldnames(ref);
+    same = cellfun(@(f) isequal(o.(f), ref.(f)) || (isa(ref.(f), 'function_handle') && ...
+        strcmp(func2str(o.(f)), func2str(ref.(f)))), fields);
+    assert(all(same) && numel(fieldnames(o)) == numel(fields), ...
+        '%s is not configured with HYBRIDPLUS_PARAMETERS.', name);
 end
-assert(isequal({cfg.solvers.name}, ...
-    {'hybridplus_cr', 'restarted_hybridplus', 'dfsane', 'dprpplus', 'gnbfgs'}) && ...
-    isequal([cfg.solvers.enabled], [true true true true false]), ...
-    'Expected hybridplus_cr (first), restarted_hybridplus, dfsane, dprpplus enabled and gnbfgs disabled.');
-assert(isequal(cfg.importRuns.solvers, {'gnbfgs'}) && ...
-    endsWith(cfg.importRuns.sourceFile, fullfile('results', 'raw_runs.csv')), ...
-    'gnbfgs runs are not imported from results/raw_runs.csv.');
-assert(~strcmp(cfg.outputDirectory, fullfile(fileparts(which('benchmark_config')), 'results')), ...
-    'benchmark_config must not write into results/ (the earlier run).');
+assert(isequal({cfg.solvers.name}, {'restarted_hybridplus', 'ds_restarted_hybridplus', ...
+    'dfsane', 'dprpplus', 'gnbfgs'}) && isequal([cfg.solvers.enabled], [true true false false false]), ...
+    'Expected restarted_hybridplus (first) and ds_restarted_hybridplus enabled, the others imported.');
+root = fileparts(which('benchmark_config'));
+assert(numel(cfg.importRuns) == 2 && isequal(cfg.importRuns(1).solvers, {'dfsane', 'dprpplus'}) && ...
+    strcmp(cfg.importRuns(1).sourceFile, fullfile(root, 'results_main', 'raw_runs.csv')) && ...
+    isequal(cfg.importRuns(2).solvers, {'gnbfgs'}) && ...
+    strcmp(cfg.importRuns(2).sourceFile, fullfile(root, 'results', 'raw_runs.csv')), ...
+    'Imports are not dfsane/dprpplus from results_main/ and gnbfgs from results/.');
+assert(~ismember(cfg.outputDirectory, {fullfile(root, 'results'), fullfile(root, 'results_main')}), ...
+    'benchmark_config must not write into the folders of the earlier runs.');
 o = cfg.solvers(strcmp({cfg.solvers.name}, 'dfsane')).options;
 assert(o.sigmaMin == 1e-10 && o.sigmaMax == 1e10 && o.sigma0 == 1 && o.tauMin == 0.1 && ...
     o.tauMax == 0.5 && o.gamma == 1e-4 && o.M == 10 && o.etaFcn(3, 2) == 2 / 16, ...
@@ -240,11 +249,16 @@ end
 function check_initial_step_rules()
 problem = struct('F', @problem_P13);
 x0 = ones(10, 1);
-% the defaults must be the benchmark values (secant rule, t = 0.95)
-a = restarted_hybridplus(problem, x0, struct());
-b = restarted_hybridplus(problem, x0, struct('initialStep', 'secant', 't', 0.95));
-assert(isequal(a.iterations, b.iterations) && isequal(a.functionEvaluations, ...
-    b.functionEvaluations) && isequal(a.x, b.x), 'Defaults differ from secant, t = 0.95.');
+% the defaults must be the benchmark values (HYBRIDPLUS_PARAMETERS)
+P = hybridplus_parameters();
+for fun = {@restarted_hybridplus, @ds_restarted_hybridplus}
+    a = fun{1}(problem, x0, struct());
+    b = fun{1}(problem, x0, hybridplus_options(P, true));
+    assert(isequal(a.iterations, b.iterations) && isequal(a.functionEvaluations, ...
+        b.functionEvaluations) && isequal(a.x, b.x), ...
+        '%s: defaults differ from HYBRIDPLUS_PARAMETERS.', func2str(fun{1}));
+end
+
 a = restarted_hybridplus(problem, x0, struct('initialStep', 'unit'));
 rules = {'unit', 'secant', 'fd'};
 for i = 1:numel(rules)
@@ -290,7 +304,8 @@ end
 function check_pipeline()
 cfg = benchmark_config();
 cfg.startIds = [1 8 9];
-cfg.solvers(strcmp({cfg.solvers.name}, 'gnbfgs')).enabled = true;   % test every solver
+cfg.importRuns = [];
+for s = 1:numel(cfg.solvers), cfg.solvers(s).enabled = true; end   % test every solver
 cfg.solvers(strcmp({cfg.solvers.name}, 'gnbfgs')).options.maxDimension = 11;
 cfg.dimensions = [10 12];            % gnbfgs runs at n = 10 only
 cfg.verbose = false;
@@ -336,23 +351,33 @@ src.dimensions = 10; src.problemIds = [5 13]; src.startIds = [1 2];
 for s = 1:numel(src.solvers)
     src.solvers(s).enabled = ismember(src.solvers(s).name, {'gnbfgs', 'dprpplus'});
 end
-src.verbose = false; src.warmUp = false;
+src.verbose = false; src.warmUp = false; src.importRuns = [];
 src.outputDirectory = fullfile(root, 'source');
 srcRaw = benchmark_controller(src);
-% target: import gnbfgs, then run hybridplus_cr
+% target: import gnbfgs and dprpplus (two import entries), then run
+% restarted_hybridplus
 cfg = src;
 cfg.outputDirectory = fullfile(root, 'target');
-cfg.importRuns = struct('solvers', {{'gnbfgs'}}, 'sourceFile', srcRaw);
+cfg.importRuns = struct('solvers', {{'gnbfgs'}, {'dprpplus'}}, 'sourceFile', {srcRaw, srcRaw});
 for s = 1:numel(cfg.solvers)
-    cfg.solvers(s).enabled = strcmp(cfg.solvers(s).name, 'hybridplus_cr');
+    cfg.solvers(s).enabled = strcmp(cfg.solvers(s).name, 'restarted_hybridplus');
 end
-assert(bm_import_runs(cfg) == 4, 'Expected 4 imported gnbfgs runs.');
+bm_validate_config(cfg);
+assert(bm_import_runs(cfg) == 8, 'Expected 4 imported gnbfgs and 4 dprpplus runs.');
 assert(bm_import_runs(cfg) == 0, 'A second import duplicated runs.');
 benchmark_controller(cfg);
 T = load_benchmark_results(fullfile(cfg.outputDirectory, 'raw_runs.csv'));
 S = load_benchmark_results(srcRaw);
-assert(height(T) == 8 && sum(T.solver == "gnbfgs") == 4 && ~any(T.solver == "dprpplus"), ...
-    'Target does not hold 4 imported gnbfgs runs and 4 new hybridplus_cr runs.');
+assert(height(T) == 12 && sum(T.solver == "gnbfgs") == 4 && sum(T.solver == "dprpplus") == 4, ...
+    'Target does not hold 8 imported runs and 4 new restarted_hybridplus runs.');
+both = cfg; both.solvers(strcmp({both.solvers.name}, 'gnbfgs')).enabled = true;
+threw = false;
+try
+    bm_validate_config(both);
+catch err
+    threw = strcmp(err.identifier, 'bm:config');
+end
+assert(threw, 'A solver that is both imported and enabled was accepted.');
 assert(numel(unique(T.run_id)) == height(T), 'Imported run_ids are not unique.');
 G = T(T.solver == "gnbfgs", :); Sg = S(S.solver == "gnbfgs", :);
 [~, j] = ismember(G.case_id, Sg.case_id);
@@ -360,7 +385,7 @@ assert(isequal(G.iterations, Sg.iterations(j)) && isequal(G.function_evaluations
     Sg.function_evaluations(j)) && isequal(G.status, Sg.status(j)) && ...
     all(startsWith(G.message, "[imported from ")), 'Imported rows differ from the source.');
 h = load(fullfile(cfg.outputDirectory, 'histories', 'P13_n10_guess1.mat'), 'caseHistory');
-assert(all(isfield(h.caseHistory, {'gnbfgs', 'hybridplus_cr'})), ...
+assert(all(isfield(h.caseHistory, {'gnbfgs', 'dprpplus', 'restarted_hybridplus'})), ...
     'Histories of imported and new runs were not merged.');
 assert(exist(fullfile(cfg.outputDirectory, 'imported_runs.txt'), 'file') == 2, ...
     'imported_runs.txt not written.');
@@ -476,9 +501,9 @@ catch err
 end
 assert(threw, 'lbfgs ran without problem.objective.');
 % the equation solvers solve the same problem
-for name = {'hybridplus_cr', 'restarted_hybridplus', 'dfsane'}
+for name = {'restarted_hybridplus', 'ds_restarted_hybridplus', 'dfsane'}
     opts = struct('tolerance', 1e-8);
-    if strcmp(name{1}, 'restarted_hybridplus'), opts.ell = 0.99; opts.u = 1; end
+    if strcmp(name{1}, 'ds_restarted_hybridplus'), opts.ell = 0.99; opts.u = 1; end
     r = feval(name{1}, problem, x0, opts);
     assert(r.success, '%s did not solve the small logistic regression problem.', name{1});
 end
@@ -528,9 +553,17 @@ cfg.dataDirectory = folder;
 cfg.datasets = struct('name', {'one', 'two'}, 'file', {'one', 'two'}, ...
     'source', {'synthetic', 'synthetic'});
 cfg.lambdas = [1e-1, 1e-2];
-assert(isequal({cfg.solvers([cfg.solvers.enabled]).name}, {'hybridplus_cr', ...
-    'restarted_hybridplus', 'dfsane', 'dprpplus', 'gnbfgs', 'lbfgs'}), ...
-    'The logistic regression study does not compare all six solvers.');
+assert(isequal({cfg.solvers.name}, {'restarted_hybridplus', 'ds_restarted_hybridplus', ...
+    'dfsane', 'dprpplus', 'gnbfgs', 'lbfgs'}) && ...
+    isequal([cfg.solvers.enabled], [true true false false false false]) && ...
+    isequal(cfg.importRuns.solvers, {'dfsane', 'dprpplus', 'gnbfgs', 'lbfgs'}) && ...
+    cfg.timingRepeats == 3, ['The logistic regression rerun does not run the two ', ...
+    'hybridplus methods with 3 timing repeats and import the other four solvers.']);
+% first run: all six solvers (as in results_logreg_timing/)
+for s = 1:numel(cfg.solvers), cfg.solvers(s).enabled = true; end
+fullCfg = cfg;
+cfg.importRuns = [];
+cfg.timingRepeats = 1;
 cfg.solvers(strcmp({cfg.solvers.name}, 'gnbfgs')).options.maxDimension = 10;  % 'two' (n = 13) is NR
 cfg.verbose = false;
 cfg.outputDirectory = fullfile(folder, 'out');
@@ -574,17 +607,48 @@ assert(isequal(unique(S.set)', ["all", "n<=10"]) && ...
 tex = fileread(fullfile(cfg.outputDirectory, 'tables', 'logreg_results.tex'));
 assert(contains(tex, ' & NR') && contains(tex, 'dense n-by-n matrix'), ...
     'logreg_results.tex does not document the gnbfgs limitation.');
+% second run as configured: import four solvers from the first, run two
+cfg2 = fullCfg;
+for s = 1:numel(cfg2.solvers)
+    cfg2.solvers(s).enabled = ismember(cfg2.solvers(s).name, ...
+        {'restarted_hybridplus', 'ds_restarted_hybridplus'});
+end
+cfg2.importRuns.sourceFile = rawFile;
+cfg2.timingRepeats = 1;
+cfg2.verbose = false;
+cfg2.outputDirectory = fullfile(folder, 'out2');
+assert(bm_import_runs(cfg2) == 4 * 4, 'Expected 16 imported logistic regression runs.');
+raw2 = logreg_controller(cfg2);
+T2 = load_benchmark_results(raw2);
+I2 = readtable(fullfile(cfg2.outputDirectory, 'instances.csv'), 'TextType', 'string');
+imp = startsWith(T2.message, "[imported from ");
+[~, ii] = ismember(T2.case_id(imp), I2.case_id);
+assert(height(T2) == 24 && sum(imp) == 16 && ...
+    all(abs(T2.tolerance(imp) - I2.tolerance(ii)) <= 1e-14 * I2.tolerance(ii)), ...
+    'Imported logistic regression runs are incomplete or have other tolerances.');
+newRows = T2(~imp, :);
+[~, kk] = ismember(T2.case_id(imp), newRows.case_id);
+assert(all(T2.tolerance(imp) == newRows.tolerance(kk)), ...
+    'Imported and new runs of an instance have different tolerances.');
+new = T2(~imp, :); old = T(ismember(T.solver, ["restarted_hybridplus", "ds_restarted_hybridplus"]), :);
+[~, jj] = ismember(new.case_id + "|" + new.solver, old.case_id + "|" + old.solver);
+assert(isequal(new.function_evaluations, old.function_evaluations(jj)), ...
+    'The rerun of the hybridplus methods is not reproducible.');
 end
 
 function check_sensitivity_config()
 cfg = sensitivity_config();
 bm_validate_config(cfg);
 main = benchmark_config();
-assert(numel(cfg.solvers) == 25 && numel(cfg.sensitivity) == 25, ...
-    'Sensitivity study does not have 25 variants.');
-assert(~strcmp(cfg.outputDirectory, main.outputDirectory), ...
-    'Sensitivity study would write into the main results folder.');
-base = main.solvers(strcmp({main.solvers.name}, 'hybridplus_cr')).options;
+assert(numel(cfg.solvers) == 28 && numel(cfg.sensitivity) == 28, ...
+    'Sensitivity study does not have 28 variants.');
+root = fileparts(which('benchmark_config'));
+assert(~ismember(cfg.outputDirectory, {main.outputDirectory, ...
+    fullfile(root, 'results_sensitivity')}), ...
+    'Sensitivity study would write into another results folder.');
+base = main.solvers(strcmp({main.solvers.name}, 'restarted_hybridplus')).options;
+map = struct('t', {{'t'}}, 'sigma', {{'sigma'}}, 'rho', {{'rho'}}, 'eta', {{'tauFcn'}}, ...
+    'initialStep', {{'initialStep'}}, 'stepBounds', {{'stepMin', 'stepMax'}});
 for v = 1:numel(cfg.solvers)
     o = cfg.solvers(v).options;
     names = fieldnames(o);
@@ -602,23 +666,24 @@ for v = 1:numel(cfg.solvers)
     factor = cfg.sensitivity(v).factor;
     switch factor
         case 'baseline'
-            ok = isempty(changed) && isequal(cfg.solvers(v).fun, @hybridplus_cr);
+            ok = isempty(changed) && isequal(cfg.solvers(v).fun, @restarted_hybridplus);
         case 'clipping'
-            ok = isempty(setdiff(changed, {'ell', 'u'})) && ...
-                isequal(cfg.solvers(v).fun, @restarted_hybridplus);
+            ok = isequal(changed, {'ell', 'u'}) && ...
+                isequal(cfg.solvers(v).fun, @ds_restarted_hybridplus);
         otherwise
-            map = struct('t', 't', 'sigma', 'sigma', 'rho', 'rho', 'tau', 'tauFcn', ...
-                'initialStep', 'initialStep');
-            ok = isequal(changed, {map.(factor)}) && isequal(cfg.solvers(v).fun, @hybridplus_cr);
+            ok = isequal(sort(changed), sort(map.(factor))) && ...
+                isequal(cfg.solvers(v).fun, @restarted_hybridplus);
     end
     assert(ok, 'Variant %s changes more than its factor (%s).', cfg.solvers(v).name, ...
         strjoin(changed, ', '));
 end
 compat = [cfg.sensitivity(strcmp({cfg.sensitivity.factor}, 'clipping')).compatible];
-assert(isequal(compat, [true true false false false false false]), ...
+assert(isequal(compat, [true true true true false false false false false]), ...
     'Compatibility flags of the clipping grid are wrong.');
 % tiny run of the controller and the report
-keep = ismember({cfg.solvers.name}, {'cr', 'cr_t0p5', 'cr_t0p9', 'rhp_l0p95_u1', 'rhp_l0p5_u2'});
+tNames = {cfg.sensitivity(strcmp({cfg.sensitivity.factor}, 't')).name};
+cNames = {cfg.sensitivity(strcmp({cfg.sensitivity.factor}, 'clipping')).name};
+keep = ismember({cfg.solvers.name}, [{'rh'}, tNames(1:2), cNames([3 7])]);
 cfg.solvers = cfg.solvers(keep);
 cfg.sensitivity = cfg.sensitivity(keep);
 cfg.dimensions = 10;
@@ -632,11 +697,126 @@ benchmark_controller(cfg);
 generate_sensitivity_report(cfg.outputDirectory, cfg);
 S = readtable(fullfile(cfg.outputDirectory, 'sensitivity', 'sensitivity_summary.csv'), ...
     'TextType', 'string');
-assert(height(S) == 5 && S.geomean_ratio_evaluations(S.variant == "cr") == 1, ...
+assert(height(S) == 5 && S.geomean_ratio_evaluations(S.variant == "rh") == 1, ...
     'Sensitivity summary malformed.');
 for f = ["t", "clipping"]
     assert(exist(fullfile(cfg.outputDirectory, 'sensitivity', ...
         sprintf('profile_%s_function_evaluations.pdf', f)), 'file') == 2, ...
         'Missing sensitivity profile for %s.', f);
+end
+end
+
+function check_tuning_config()
+cfg = tuning_config(1);
+bm_validate_config(cfg);
+main = benchmark_config();
+C = cfg.tuning.candidates;
+assert(numel(cfg.solvers) == 576 && numel(C) == 576 && cfg.tuning.tolFraction == 0.01, ...
+    'Stage 1 does not have 576 candidates with tolerance 0.01.');
+assert(isequal(cfg.dimensions, [1500 3000 100000 300000]) && ...
+    isempty(intersect(cfg.dimensions, main.dimensions)), ...
+    'The training dimensions are not 1500, 3000, 1e5, 3e5 or overlap the test dimensions.');
+assert(isequal(cfg.problemIds, main.problemIds) && isequal(cfg.startIds, main.startIds) && ...
+    isequal(cfg.protocol, main.protocol) && cfg.seed == main.seed, ...
+    'The training suite does not use the problems, starts and protocol of the benchmark.');
+assert(all(cellfun(@(f) isequal(f, @restarted_hybridplus), {cfg.solvers.fun})), ...
+    'Stage 1 must tune restarted_hybridplus (B_k = I).');
+keys = arrayfun(@(c) sprintf('%s|%g|%g|%g|%s|%g|%g', c.initialStep, c.t, c.rho, c.sigma, ...
+    c.eta, c.stepMin, c.stepMax), C, 'UniformOutput', false);
+assert(numel(unique(keys)) == 576, 'Stage-1 candidates are not distinct.');
+assert(isequal(unique({C.initialStep}), {'fd', 'secant'}) && isequal(unique([C.t]), [0.9 0.95 0.99]) && ...
+    isequal(unique([C.rho]), [0.1 0.3 0.5 0.7]) && isequal(unique([C.sigma]), [1e-5 1e-4 1e-3 1e-2]) && ...
+    numel(unique({C.eta})) == 3 && isequal(unique([C.stepMin]), [1e-10 1e-6]), ...
+    'Stage-1 grid differs from the agreed grid.');
+assert(sum([C.changed] == 0) == 1 && strcmp(C([C.changed] == 0).initialStep, 'secant'), ...
+    'Exactly one candidate must equal the first-round values.');
+for k = [1 137 576]
+    o = cfg.solvers(k).options; c = C(k);
+    assert(strcmp(cfg.solvers(k).name, c.name) && o.t == c.t && o.rho == c.rho && ...
+        o.sigma == c.sigma && strcmp(o.initialStep, c.initialStep) && ...
+        o.stepMin == c.stepMin && o.stepMax == c.stepMax && ...
+        strcmp(func2str(o.tauFcn), func2str(hybridplus_eta(c.eta))), ...
+        'Options of candidate %s do not match its description.', c.name);
+end
+cfg2 = tuning_config(2, C(137));
+bm_validate_config(cfg2);
+D = cfg2.tuning.candidates;
+assert(numel(cfg2.solvers) == 4 && all(cellfun(@(f) isequal(f, @ds_restarted_hybridplus), ...
+    {cfg2.solvers.fun})) && all([D.u] ./ [D.ell] < 10 / 9) && ...
+    all([D.t] == C(137).t) && all(strcmp({D.eta}, C(137).eta)) && ...
+    isequal(cfg2.dimensions, cfg.dimensions), ...
+    'Stage 2 is not ds_restarted_hybridplus with the stage-1 values and compatible intervals.');
+assert(~strcmp(cfg.outputDirectory, cfg2.outputDirectory) && ...
+    ~strcmp(cfg.outputDirectory, main.outputDirectory), 'Tuning output folders clash.');
+end
+
+function check_tuning_selection()
+% Hand-made example, N = 200 cases, slack floor(0.01*200) = 2:
+%   a solves all, 10 evaluations per case        (changed 1)
+%   b fails case 1, 8 per case                    (changed 2)
+%   c fails cases 1-3 (197 < 198: outside A), 5   (changed 0)
+%   d fails cases 1-2, 8 per case                 (changed 1)
+% A = {a, b, d}; common cases 3..200; costs 1980, 1584, 1584; the tie
+% b/d is broken by the number of changed parameters: d.
+N = 200;
+cases = "k" + (1:N)';
+fails = {[], 1, 1:3, 1:2};
+perCase = [10 8 5 8];
+names = ["a" "b" "c" "d"];
+T = table();
+for c = 1:4
+    ok = true(N, 1); ok(fails{c}) = false;
+    T = [T; table(cases, repmat(names(c), N, 1), ok, repmat(perCase(c), N, 1), ...
+        'VariableNames', {'case_id', 'solver', 'success', 'function_evaluations'})]; %#ok<AGROW>
+end
+cand = struct('name', {'a', 'b', 'c', 'd'}, 'changed', {1, 2, 0, 1});
+[best, R] = select_tuning_candidate(T, cand, 0.01);
+assert(best == 4 && isequal(R.name(1:3)', {'d', 'b', 'a'}) && ...
+    isequal(R.evaluations_on_common(1:3)', [1584 1584 1980]) && ...
+    ~R.in_tolerance_set(strcmp(R.name, 'c')) && R.common_cases(1) == 198, ...
+    'Selection rule (ii) gives the wrong candidate on the hand-made example.');
+cand(4).changed = 3;
+assert(select_tuning_candidate(T, cand, 0.01) == 2, 'Tie-break by changed parameters wrong.');
+threw = false;
+try
+    select_tuning_candidate(T(2:end, :), cand, 0.01);
+catch err
+    threw = strcmp(err.identifier, 'bm:analysis');
+end
+assert(threw, 'An incomplete tuning run was not refused.');
+end
+
+function check_run_tuning_and_guard()
+folder = fullfile(tempdir, sprintf('rhp_tuning_%s', ...
+    char(datetime('now', 'Format', 'yyyyMMddHHmmssSSS'))));
+cleanup = onCleanup(@() rmdir(folder, 's'));
+sel = run_tuning(struct('dimensions', 10, 'problemIds', [5 13], 'startIds', [1 2], ...
+    'candidates', [1 2 3], 'outputDirectory', folder, 'verbose', false));
+files = {'selected_parameters.mat', 'selected_parameters.txt', 'tuning_report.txt', ...
+    'stage1_ranking.csv', 'stage2_ranking.csv', fullfile('stage1', 'raw_runs.csv'), ...
+    fullfile('stage2', 'raw_runs.csv')};
+for i = 1:numel(files)
+    assert(exist(fullfile(folder, files{i}), 'file') == 2, 'run_tuning did not write %s.', files{i});
+end
+cfg1 = tuning_config(1);
+C = cfg1.tuning.candidates(1:3);
+assert(ismember(sel.stage1Candidate, {C.name}) && strcmp(sel.round, 'round2') && ...
+    ismember(sel.ell, [0.99 0.95 0.92 0.96]) && sel.u / sel.ell < 10 / 9, ...
+    'run_tuning returned an invalid selection.');
+T1 = load_benchmark_results(fullfile(folder, 'stage1', 'raw_runs.csv'));
+assert(height(T1) == 3 * 4, 'Stage 1 of the tiny tuning run has %d rows, expected 12.', height(T1));
+% the guard accepts exactly the recorded selection
+file = fullfile(folder, 'selected_parameters.mat');
+bm_require_tuned_parameters(sel, file);
+bad = sel; bad.rho = bad.rho + 0.1;
+first = hybridplus_parameters();
+for P = {bad, first}
+    threw = false;
+    try
+        bm_require_tuned_parameters(P{1}, file);
+    catch err
+        threw = strcmp(err.identifier, 'bm:config');
+    end
+    assert(threw, 'The parameter guard accepted values that differ from the tuning record.');
 end
 end

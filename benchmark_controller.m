@@ -16,6 +16,9 @@ function rawFile = benchmark_controller(cfg)
 %   unless cfg.stopOnError is true). No failed run is ever dropped.
 %   Resume: with cfg.resume = true, (case, solver) pairs already present in
 %   raw_runs.csv are skipped, so an interrupted suite can be restarted.
+%   Progress: with cfg.verbose, one line per run; with the optional field
+%   cfg.progressPerCase = true (used by the tuning, with hundreds of
+%   solvers per case), one line per case instead.
 
 bm_validate_config(cfg);
 outDir = cfg.outputDirectory;
@@ -32,6 +35,8 @@ solvers = cfg.solvers([cfg.solvers.enabled]);
 if cfg.warmUp
     warm_up(solvers, cfg);
 end
+perCase = isfield(cfg, 'progressPerCase') && cfg.progressPerCase;
+perRun = cfg.verbose && ~perCase;
 
 nCases = 0;
 for problemId = cfg.problemIds
@@ -46,11 +51,14 @@ for problemId = cfg.problemIds
             problem = struct('id', entry.id, 'name', entry.name, ...
                 'group', entry.group, 'dimension', n, 'F', entry.F);
             caseHistory = struct();
+            caseTimer = tic;
+            nRun = 0;
             for s = 1:numel(solvers)
                 solver = solvers(s);
                 key = [caseId '|' solver.name];
                 if isKey(done, key), continue; end
                 runId = runId + 1;
+                nRun = nRun + 1;
                 options = bm_merge_structs(cfg.protocol, solver.options);
                 [result, wall, cpu] = bm_timed_call(solver, problem, start.x0, ...
                     options, cfg);
@@ -66,7 +74,7 @@ for problemId = cfg.problemIds
                 if cfg.saveHistories
                     caseHistory.(solver.name) = result.history;
                 end
-                if cfg.verbose
+                if perRun
                     fprintf('%6d  %-24s %-22s %-34s it=%4d fe=%5d res=%9.2e t=%8.3fs\n', ...
                         runId, caseId, solver.name, result.status, result.iterations, ...
                         result.functionEvaluations, result.finalResidual, wall);
@@ -77,6 +85,10 @@ for problemId = cfg.problemIds
                 bm_save_history(fullfile(histDir, [caseId '.mat']), caseHistory);
             end
             nCases = nCases + 1;
+            if perCase && nRun > 0
+                fprintf('%s  %-24s %4d run(s) in %8.1f s\n', ...
+                    char(datetime('now', 'Format', 'HH:mm:ss')), caseId, nRun, toc(caseTimer));
+            end
         end
     end
 end

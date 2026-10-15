@@ -10,8 +10,8 @@ function cfg = logreg_config()
 %   Why this problem class: J(x) = (1/m) A'D(x)A + lambda I is symmetric with
 %   lambda I <= J(x) <= (lambda + ||A||_2^2/(4m)) I for every x, so the
 %   assumptions of the convergence theory hold with computable constants
-%   (see LOGREG_PROBLEM). hybridplus_cr is covered for every lambda;
-%   restarted_hybridplus is run with the clipping interval [ellAdmissible, 1]
+%   (see LOGREG_PROBLEM). restarted_hybridplus is covered for every lambda;
+%   ds_restarted_hybridplus is run with the clipping interval [ellAdmissible, 1]
 %   computed for each instance so that the compatibility condition holds.
 %
 %   Data: download the files listed in cfg.datasets from
@@ -67,31 +67,38 @@ cfg.protocol = struct( ...
 % the tables); the profiles over all instances count NR as a failure, and
 % the subset logreg_capped (n <= 11500) gives the like-for-like comparison.
 % ------------------------------------------------------------------
+% Rerun with the tuned parameters (decision of 15 Oct 2026): only the two
+% hybridplus methods are run; the runs of dfsane, dprpplus, gnbfgs and
+% lbfgs, whose code and settings are unchanged, are imported from
+% results_logreg_timing/ (14 Oct 2026, three timing repeats as here).
+% ------------------------------------------------------------------
 main = benchmark_config();
 pick = @(name) main.solvers(strcmp({main.solvers.name}, name));
 cfg.solvers = struct('name', {}, 'fun', {}, 'enabled', {}, 'options', {}, ...
     'instanceOptions', {});
-for name = {'hybridplus_cr', 'restarted_hybridplus', 'dfsane', 'dprpplus', 'gnbfgs'}
+for name = {'restarted_hybridplus', 'ds_restarted_hybridplus', 'dfsane', 'dprpplus', 'gnbfgs'}
     s = pick(name{1});
     s.instanceOptions = [];
-    s.enabled = true;               % gnbfgs is disabled in the main suite (imported runs)
+    s.enabled = ismember(name{1}, {'restarted_hybridplus', 'ds_restarted_hybridplus'});
     cfg.solvers(end+1) = s;
 end
 cfg.solvers(2).instanceOptions = @(c) struct('ell', c.ellAdmissible, 'u', 1);
-cfg.solvers(end+1) = struct('name', 'lbfgs', 'fun', @lbfgs, 'enabled', true, ...
+cfg.solvers(end+1) = struct('name', 'lbfgs', 'fun', @lbfgs, 'enabled', false, ...
     'options', struct('memory', 5, 'c1', 1e-4, 'c2', 0.9, ...
     'maxLineSearch', 30, 'stepMax', 1e10), 'instanceOptions', []);
 
 % ------------------------------------------------------------------
 % Execution
 % ------------------------------------------------------------------
-cfg.timingRepeats = 1;
+cfg.timingRepeats = 3;              % median of three timed calls
 cfg.warmUp = true;
 cfg.resume = true;
 cfg.stopOnError = false;
 cfg.saveHistories = true;
 cfg.verbose = true;
-cfg.outputDirectory = fullfile(root, 'results_logreg');
+cfg.outputDirectory = fullfile(root, 'results_logreg_tuned');
+cfg.importRuns = struct('solvers', {{'dfsane', 'dprpplus', 'gnbfgs', 'lbfgs'}}, ...
+    'sourceFile', fullfile(root, 'results_logreg_timing', 'raw_runs.csv'));
 
 % ------------------------------------------------------------------
 % Analysis

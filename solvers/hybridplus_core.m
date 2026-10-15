@@ -1,10 +1,15 @@
 function result = hybridplus_core(problem, x0, options, variant)
-%HYBRIDPLUS_CORE Shared implementation of restarted hybridplus.
+%HYBRIDPLUS_CORE Shared implementation of the restarted hybridplus methods.
 %
 %   RESULT = HYBRIDPLUS_CORE(PROBLEM, X0, OPTIONS, VARIANT) with VARIANT:
-%     'restarted'  Restarted hybridplus (Algorithm 1 of the manuscript).
-%     'identity'   hybridplus_cr: restarted hybridplus with B_k = I for all
-%                  k (ablation of the diagonal scaling).
+%     'identity'   restarted hybridplus (the main method): B_k = I for all
+%                  k, including the restart rule; the options ell and u
+%                  are accepted for interface uniformity and not used.
+%     'diagonal'   diagonally scaled restarted hybridplus: B_k is the
+%                  clipped diagonal secant matrix below.
+%   (Up to 14 Oct 2026 the code called these hybridplus_cr and
+%   restarted_hybridplus; the results folders of that period use the old
+%   names.)
 %
 %   Method (manuscript Section 3). With s = x_k - x_{k-1}, y = F_k - F_{k-1},
 %     b_i = max(ell, min(y_i/s_i, u)) if s_i ~= 0, b_i = 1 otherwise,
@@ -37,30 +42,29 @@ function result = hybridplus_core(problem, x0, options, variant)
 %               curvature mu_k = |s_{k-1}'y_{k-1}| / ||s_{k-1}||^2 along the
 %               last step; lambda0_0 = 1. No extra evaluation.
 %
-%   Options (defaults = the values used in the benchmark):
-%     ell = 0.95, u = 1 (satisfy the compatibility condition for P11-P15),
-%     t = 0.95, sigma = 1e-4, rho = 0.5, tauFcn = @(k) 2.^(-k) (k = 0,1,...),
-%     initialStep = 'secant', stepMin = 1e-6, stepMax = 1e6,
-%     probeEpsilon = 1e-8,
-%     plus the protocol options of BM_COMMON_DEFAULTS.
+%   Options: ell, u, t, sigma, rho, tauFcn (k -> eta_k, k = 0,1,...),
+%     initialStep, stepMin, stepMax, probeEpsilon (= 1e-8), plus the
+%     protocol options of BM_COMMON_DEFAULTS. The defaults of all but
+%     probeEpsilon are the benchmark values of HYBRIDPLUS_PARAMETERS.
 
 switch variant
-    case 'restarted', solverName = 'restarted_hybridplus';
-    case 'identity',  solverName = 'hybridplus_cr';
+    case 'identity', solverName = 'restarted_hybridplus';
+    case 'diagonal', solverName = 'ds_restarted_hybridplus';
     otherwise
         error('bm:internal', 'Unknown hybridplus variant "%s".', variant);
 end
 
+P = hybridplus_parameters();
 defaults = bm_common_defaults();
-defaults.ell = 0.95;
-defaults.u = 1;
-defaults.t = 0.95;
-defaults.sigma = 1e-4;
-defaults.rho = 0.5;
-defaults.tauFcn = @(k) 2.^(-k);
-defaults.initialStep = 'secant';
-defaults.stepMin = 1e-6;
-defaults.stepMax = 1e6;
+defaults.ell = P.ell;
+defaults.u = P.u;
+defaults.t = P.t;
+defaults.sigma = P.sigma;
+defaults.rho = P.rho;
+defaults.tauFcn = P.tauFcn;
+defaults.initialStep = P.initialStep;
+defaults.stepMin = P.stepMin;
+defaults.stepMax = P.stepMax;
 defaults.probeEpsilon = 1e-8;
 options = bm_merge_options(options, defaults, solverName);
 [x, oracle] = bm_validate_common(problem, x0, options, solverName);

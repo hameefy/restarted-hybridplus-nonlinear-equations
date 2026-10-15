@@ -69,6 +69,11 @@ for s = 1:numel(cfg.solvers)
         fprintf(fid, '    %s = %s\n', names{i}, v);
     end
 end
+if isfield(cfg, 'tuning')                          % TUNING_CONFIG
+    fprintf(fid, '\n[Tuning]\n');
+    fprintf(fid, 'Stage %d: %d candidates; selection rule SELECT_TUNING_CANDIDATE with tolFraction = %g\n', ...
+        cfg.tuning.stage, numel(cfg.tuning.candidates), cfg.tuning.tolFraction);
+end
 fprintf(fid, '\n[Analysis]\n');
 fprintf(fid, 'Profile metrics: %s\n', strjoin(cfg.analysis.metrics, ', '));
 floors = cfg.analysis.metricFloor;
