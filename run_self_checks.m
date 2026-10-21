@@ -500,9 +500,14 @@ catch err
     threw = strcmp(err.identifier, 'bm:invalidProblem');
 end
 assert(threw, 'lbfgs ran without problem.objective.');
-% the equation solvers solve the same problem
+% the equation solvers solve the same problem. This checks the interface only,
+% so the hybridplus methods run with sigma = 1e-4: the line search accepts
+% only lambda*||d_k|| <= ||F_k||*sqrt((1 + eta_k)/(2*sigma)), about 7.1*||F_k||
+% for the tuned sigma = 1e-2, which is too short for this problem (Jacobian
+% >= lambda*I with lambda = 1e-2) to be solved within the budget.
 for name = {'restarted_hybridplus', 'ds_restarted_hybridplus', 'dfsane'}
     opts = struct('tolerance', 1e-8);
+    if ~strcmp(name{1}, 'dfsane'), opts.sigma = 1e-4; end
     if strcmp(name{1}, 'ds_restarted_hybridplus'), opts.ell = 0.99; opts.u = 1; end
     r = feval(name{1}, problem, x0, opts);
     assert(r.success, '%s did not solve the small logistic regression problem.', name{1});

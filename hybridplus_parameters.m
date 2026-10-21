@@ -23,17 +23,20 @@ function P = hybridplus_parameters()
 %               results_tuning2/selected_parameters.mat, and
 %               BM_REQUIRE_TUNED_PARAMETERS checks that this file agrees
 %               with it before the reruns start.
-%   After RUN_TUNING, replace the values below by those printed in
-%   results_tuning2/selected_parameters.txt and set P.round = 'round2'.
+%   The round-1 values were: initialStep 'secant', t = 0.95, sigma = 1e-4,
+%   rho = 0.5, eta '2^-k', [stepMin, stepMax] = [1e-6, 1e6],
+%   [ell, u] = [0.95, 1].
+%   The values below are those of round 2 (RUN_TUNING, 16 Oct 2026; stage-1
+%   candidate c436, stage-2 candidate d2).
 
-P.round = 'round1';
-P.initialStep = 'secant';
+P.round = 'round2';
+P.initialStep = 'fd';
 P.t = 0.95;
-P.sigma = 1e-4;
+P.sigma = 1e-2;
 P.rho = 0.5;
-P.eta = '2^-k';
-P.stepMin = 1e-6;
-P.stepMax = 1e6;
+P.eta = '(k+1)^-2';
+P.stepMin = 1e-10;
+P.stepMax = 1e10;
 P.ell = 0.95;
 P.u = 1;
 P.tauFcn = hybridplus_eta(P.eta);
