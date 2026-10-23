@@ -17,11 +17,32 @@ function generate_performance_profiles(resultsDir, cfg)
 %     legendPlacement  struct with optional fields <subset>_<metric>: a
 %                 legend location string or [x y] (lower-left corner in
 %                 axes-normalised coordinates); default 'best'.
+%     profileSolvers  cell array of solver names: profile only these, in
+%                 this order (the ratios are taken over these solvers);
+%                 default: every solver in the raw file.
+%     displayNames  struct with optional fields <solver>: legend label of
+%                 that solver; default: the solver name. The CSV files keep
+%                 the solver names.
+%     profileDirectory  output folder; default RESULTSDIR/profiles.
 
 T = load_benchmark_results(fullfile(resultsDir, 'raw_runs.csv'));
-outDir = fullfile(resultsDir, 'profiles');
+outDir = get_option(cfg.analysis, 'profileDirectory', fullfile(resultsDir, 'profiles'));
 if ~exist(outDir, 'dir'), mkdir(outDir); end
 solverNames = ordered_solvers(T, cfg);
+subset = cellstr(get_option(cfg.analysis, 'profileSolvers', solverNames));
+missing = setdiff(subset, solverNames);
+if ~isempty(missing)
+    error('bm:analysis', 'profileSolvers not in the raw file: %s.', strjoin(missing, ', '));
+end
+solverNames = subset;
+T = T(ismember(T.solver, solverNames), :);
+legendNames = solverNames;
+labels = get_option(cfg.analysis, 'displayNames', struct());
+for s = 1:numel(solverNames)
+    if isfield(labels, solverNames{s})
+        legendNames{s} = labels.(solverNames{s});
+    end
+end
 subsets = benchmark_subsets(T, cfg);
 styles = {'-', '--', '-.', ':', '-', '--', '-.'};
 markers = {'none', 'none', 'none', 'none', 'o', 's', 'd'};
@@ -67,7 +88,7 @@ for b = 1:numel(subsets)
             title(ax, sprintf('%s: %s (%d cases)', label, subsets(b).description, ...
                 numel(prof.caseIds)), 'Interpreter', 'none', 'FontWeight', 'normal');
         end
-        lgd = legend(ax, solverNames, 'Location', 'best', 'Interpreter', 'none', ...
+        lgd = legend(ax, legendNames, 'Location', 'best', 'Interpreter', 'none', ...
             'FontSize', 12);
         place_legend(ax, lgd, cfg.analysis, sprintf('%s_%s', subsets(b).name, metric));
         base = fullfile(outDir, sprintf('profile_%s_%s', subsets(b).name, metric));

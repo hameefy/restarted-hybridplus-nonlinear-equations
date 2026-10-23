@@ -341,6 +341,29 @@ for i = 1:numel(required)
     assert(exist(fullfile(cfg.outputDirectory, required{i}), 'file') == 2, ...
         'Missing output %s.', required{i});
 end
+% profiles of a solver subset with legend names in a separate folder
+% (MAKE_PAPER_FIGURES): ratios over the subset only, CSV keeps the names
+sub = {'restarted_hybridplus', 'dfsane'};
+cfg.analysis.profileSolvers = sub;
+cfg.analysis.displayNames = struct('restarted_hybridplus', 'restarted hybridplus', 'dfsane', 'DF-SANE');
+cfg.analysis.profileDirectory = fullfile(cfg.outputDirectory, 'paper_profiles');
+generate_performance_profiles(cfg.outputDirectory, cfg);
+C = readtable(fullfile(cfg.analysis.profileDirectory, 'profile_general_function_evaluations.csv'));
+assert(isequal(C.Properties.VariableNames, [{'tau'}, sub]), 'Subset profile has other columns.');
+G = T(T.group == "general" & ismember(T.solver, sub), :);
+p = compute_performance_profile(G, 'function_evaluations', sub, 1);
+assert(isequal(size(C{:, 2:end}), size(p.rho)) && max(abs(C{:, 2:end} - p.rho), [], 'all') < 1e-12 && ...
+    max(abs(C.tau - p.tau)) < 1e-12 * max(p.tau), 'Subset profile differs from the profile over the subset.');
+assert(exist(fullfile(cfg.analysis.profileDirectory, 'profile_spd_elapsed_seconds.pdf'), 'file') == 2, ...
+    'Missing subset profile figure.');
+cfg.analysis.profileSolvers = {'restarted_hybridplus', 'no_such_solver'};
+threw = false;
+try
+    generate_performance_profiles(cfg.outputDirectory, cfg);
+catch err
+    threw = strcmp(err.identifier, 'bm:analysis');
+end
+assert(threw, 'An unknown solver in profileSolvers was accepted.');
 end
 
 function check_import_runs()
