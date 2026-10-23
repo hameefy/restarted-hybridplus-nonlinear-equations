@@ -26,6 +26,8 @@ checks = {
     @check_lbfgs
     @check_libsvm_reader
     @check_logreg_pipeline
+    @check_logreg_small_config
+    @check_logreg_random_starts
     @check_sensitivity_config
     @check_tuning_config
     @check_tuning_selection
@@ -531,6 +533,25 @@ assert(info.m == 3 && info.d == 4 && strcmp(info.labelMap, '{0,1} -> {-1,+1}'), 
 assert(exist([file '.mat'], 'file') == 2, 'read_libsvm did not write its cache.');
 [A2, b2] = read_libsvm(file);
 assert(isequal(A2, A) && isequal(b2, b), 'read_libsvm cache differs from the parsed data.');
+% sign rule for a multi-class file (as svmguide4: labels -3..3 without 0)
+multi = fullfile(folder, 'multi');
+fid = fopen(multi, 'w');
+fprintf(fid, '-3 1:1\n2 2:1\n-1 1:2\n3 2:2\n1 1:3\n-2 2:3\n');
+fclose(fid);
+threw = false;
+try
+    read_libsvm(multi, false);
+catch err
+    threw = strcmp(err.identifier, 'bm:io');
+end
+assert(threw, 'read_libsvm accepted six classes under the two-class rule.');
+[~, b3, info3] = read_libsvm(multi, true, 'sign');
+assert(isequal(b3, [-1; 1; -1; 1; 1; -1]) && startsWith(info3.labelMap, 'sign'), ...
+    'read_libsvm sign rule maps the labels incorrectly.');
+assert(exist([multi '.sign.mat'], 'file') == 2 && exist([multi '.mat'], 'file') ~= 2, ...
+    'read_libsvm sign rule does not use its own cache file.');
+[~, b4] = read_libsvm(multi, true, 'sign');
+assert(isequal(b4, b3), 'read_libsvm sign-rule cache differs from the parsed data.');
 end
 
 function write_libsvm(file, A, b)
@@ -639,6 +660,122 @@ new = T2(~imp, :); old = T(ismember(T.solver, ["restarted_hybridplus", "ds_resta
 [~, jj] = ismember(new.case_id + "|" + new.solver, old.case_id + "|" + old.solver);
 assert(isequal(new.function_evaluations, old.function_evaluations(jj)), ...
     'The rerun of the hybridplus methods is not reproducible.');
+end
+
+function check_logreg_small_config()
+cfg = logreg_small_config();
+large = logreg_config();
+names = {cfg.datasets.name};
+assert(isequal(names, {'w1a', 'w2a', 'w3a', 'w4a', 'w5a', 'w6a', 'w7a', 'w8a', ...
+    'svmguide4', 'phishing', 'fourclass'}), 'The small logistic regression set is not the eleven data sets.');
+rules = {cfg.datasets.labelRule};
+assert(strcmp(rules{9}, 'sign') && all(strcmp(rules([1:8, 10, 11]), 'two-class')), ...
+    'Only svmguide4 must use the sign rule.');
+assert(isequal(cfg.lambdas, 0.1) && ~cfg.addIntercept && isempty(cfg.relativeTolerance) && ...
+    cfg.absoluteTolerance == 1e-6 && strcmp(cfg.starts.rule, 'uniform') && ...
+    cfg.starts.count == 11 && cfg.starts.scale == 0.5 && cfg.starts.seed == 42, ...
+    'Problem, starts or tolerance of the small logistic regression set changed.');
+assert(cfg.protocol.maxIterations == 1000 && cfg.protocol.maxFunctionEvaluations == 2000 && ...
+    cfg.timingRepeats == 3 && isempty(cfg.importRuns), ...
+    'Budgets, timing repeats or imports of the small logistic regression set changed.');
+assert(isequal({cfg.solvers.name}, {large.solvers.name}) && all([cfg.solvers.enabled]), ...
+    'The small logistic regression set must run all six solvers.');
+for s = 1:numel(cfg.solvers)
+    a = cfg.solvers(s).options; b = large.solvers(s).options;
+    same = isequal(sort(fieldnames(a)), sort(fieldnames(b)));
+    for f = fieldnames(a)'
+        if ~same, break; end
+        if isa(a.(f{1}), 'function_handle')     % separately created handles never compare equal
+            same = isa(b.(f{1}), 'function_handle') && strcmp(func2str(a.(f{1})), func2str(b.(f{1})));
+        else
+            same = isequal(a.(f{1}), b.(f{1}));
+        end
+    end
+    assert(same, 'Solver %s has other options than in LOGREG_CONFIG.', cfg.solvers(s).name);
+end
+root = fileparts(which('logreg_small_config'));
+assert(~ismember(cfg.outputDirectory, {large.outputDirectory, ...
+    fullfile(root, 'results_logreg'), fullfile(root, 'results_logreg_timing')}), ...
+    'The small logistic regression set would write into another results folder.');
+assert(numel(cfg.analysis.historyCases) == 11 && ...
+    strcmp(cfg.analysis.historyCases{9}, 'LR_svmguide4_lambda1e-01_rand01'), ...
+    'History plots are not one per data set.');
+end
+
+function check_logreg_random_starts()
+folder = fullfile(tempdir, sprintf('rhp_logreg_starts_%s', ...
+    char(datetime('now', 'Format', 'yyyyMMddHHmmssSSS'))));
+mkdir(folder);
+cleanup = onCleanup(@() rmdir(folder, 's'));
+[A1, b1] = synthetic_logreg_data(31, 70, 6);
+[A2, ~] = synthetic_logreg_data(32, 50, 4);
+write_libsvm(fullfile(folder, 'one'), A1, b1);
+labels2 = repmat([-3; -2; -1; 1; 2; 3], 9, 1); labels2 = labels2(1:50);
+write_libsvm(fullfile(folder, 'two'), A2, labels2);      % six classes, sign rule
+cfg = logreg_small_config();
+cfg.dataDirectory = folder;
+cfg.datasets = struct('name', {'one', 'two'}, 'file', {'one', 'two'}, ...
+    'source', {'synthetic', 'synthetic'}, 'labelRule', {'two-class', 'sign'});
+cfg.starts.count = 2;
+cfg.timingRepeats = 1;
+cfg.verbose = false;
+cfg.outputDirectory = fullfile(folder, 'out');
+cfg.analysis.historyCases = {'LR_one_lambda1e-01_rand01', 'LR_two_lambda1e-01_rand01'};
+write_protocol(cfg);
+rawFile = logreg_controller(cfg);
+T = load_benchmark_results(rawFile);
+nSolvers = numel(cfg.solvers);
+assert(height(T) == 2 * 2 * nSolvers, 'Random-start pipeline produced %d rows, expected %d.', ...
+    height(T), 4 * nSolvers);
+assert(~any(T.status == "implementation_error"), 'Implementation error: %s', ...
+    strjoin(T.message(T.status == "implementation_error"), ' | '));
+assert(all(T.tolerance == 1e-6), 'The absolute tolerance is not used.');
+assert(isequal(sort(unique(T.start))', ["rand01", "rand02"]), 'Start labels wrong.');
+I = readtable(fullfile(cfg.outputDirectory, 'instances.csv'), 'TextType', 'string');
+assert(all(I.n == [6; 6; 4; 4]), 'An intercept column was added although addIntercept = false.');
+% the starts are 0.5 * rand(n, 2) from RandStream(42 + d), identical for all solvers
+data = {A1, b1; A2, sign(labels2)};
+for d = 1:2
+    rs = RandStream('mt19937ar', 'Seed', 42 + d);
+    X0 = 0.5 * rand(rs, size(data{d, 1}, 2), 2);
+    problem = logreg_problem(data{d, 1}, data{d, 2}, 0.1);
+    for j = 1:2
+        caseId = sprintf('LR_%s_lambda1e-01_rand%02d', cfg.datasets(d).name, j);
+        normF0 = norm(problem.F(X0(:, j)));
+        assert(abs(I.norm_F0(I.case_id == caseId) - normF0) <= 1e-12 * normF0, ...
+            'Case %s does not start from the documented random point.', caseId);
+        H = load(fullfile(cfg.outputDirectory, 'histories', [caseId '.mat']));
+        for s = 1:nSolvers
+            h = H.caseHistory.(cfg.solvers(s).name);
+            assert(abs(h.residualNorm(1) - normF0) <= 1e-12 * normF0, ...
+                '%s did not start case %s from the common point.', cfg.solvers(s).name, caseId);
+        end
+    end
+end
+logreg_controller(cfg);
+assert(height(load_benchmark_results(rawFile)) == height(T), 'Random-start resume duplicated runs.');
+export_logreg_outputs(cfg);
+required = {fullfile('tables', 'logreg_by_dataset.csv'), fullfile('tables', 'logreg_by_dataset.tex'), ...
+    fullfile('tables', 'logreg_results.tex'), fullfile('tables', 'logreg_instances.tex'), ...
+    fullfile('profiles', 'profile_all_function_evaluations.pdf'), ...
+    fullfile('histories_plots', 'history_LR_two_lambda1e-01_rand01.pdf')};
+for i = 1:numel(required)
+    assert(exist(fullfile(cfg.outputDirectory, required{i}), 'file') == 2, ...
+        'Missing random-start output %s.', required{i});
+end
+D = readtable(fullfile(cfg.outputDirectory, 'tables', 'logreg_by_dataset.csv'), 'TextType', 'string');
+assert(height(D) == 2 * nSolvers && all(D.starts == 2) && ...
+    all(D.solved == arrayfun(@(i) sum(T.success(T.problem == D.dataset(i) & ...
+    T.solver == D.solver(i))), (1:height(D))')), 'logreg_by_dataset counts are wrong.');
+tex = fileread(fullfile(cfg.outputDirectory, 'tables', 'logreg_instances.tex'));
+assert(numel(strfind(tex, '\\')) == 3, ...                 % header + one row per data set
+    'logreg_instances.tex does not list each data set once.');
+% a rerun in a fresh folder reproduces the counters
+cfg.outputDirectory = fullfile(folder, 'out2');
+T2 = load_benchmark_results(logreg_controller(cfg));
+[~, jj] = ismember(T2.case_id + "|" + T2.solver, T.case_id + "|" + T.solver);
+assert(isequal(T2.function_evaluations, T.function_evaluations(jj)) && ...
+    isequal(T2.iterations, T.iterations(jj)), 'The random-start runs are not reproducible.');
 end
 
 function check_sensitivity_config()

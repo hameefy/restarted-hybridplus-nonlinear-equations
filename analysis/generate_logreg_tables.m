@@ -16,12 +16,23 @@ function generate_logreg_tables(resultsDir, cfg)
 %         set and successful at least once). Sets: "all", and "n<=cap" when
 %         a solver has a dimension cap (gnbfgs), on which every solver was
 %         attempted.
+%     logreg_by_dataset.csv / .tex per data set, lambda and solver: starts,
+%         attempted, solved, and medians of iterations, evaluations and time
+%         over the starts solved by every solver attempted on all of them
+%         (with one start per data set, as in LOGREG_CONFIG, this is one
+%         instance per row).
 %   The gnbfgs limitation is documented in the tables: "NR" entries, and
 %   the column dense_matrix_GiB (memory of one dense n-by-n matrix, which
 %   gnbfgs stores and updates) in logreg_instances.
+%   With several starts per data set (cfg.starts), instances.csv has one row
+%   per start; logreg_instances.tex then lists each (data set, lambda) once.
 
 T = load_benchmark_results(fullfile(resultsDir, 'raw_runs.csv'));
 I = readtable(fullfile(resultsDir, 'instances.csv'), 'TextType', 'string');
+if ~ismember('start', I.Properties.VariableNames)        % runs before 23 Oct 2026
+    I.start = repmat("zero", height(I), 1);
+end
+multiStart = any(I.start ~= "zero");
 outDir = fullfile(resultsDir, 'tables');
 if ~exist(outDir, 'dir'), mkdir(outDir); end
 present = unique(T.solver);
@@ -42,7 +53,8 @@ fprintf(fid, '%% which gnbfgs stores and updates (hence its dimension cap).\n');
 fprintf(fid, '\\begin{tabular}{lrrrrrrrr}\n\\toprule\n');
 fprintf(fid, ['Data set & $m$ & $n$ & nnz & $\\lambda$ & $\\bar c_1$ & $\\bar c_1/\\lambda$ ', ...
     '& $\\ell$ & Dense $n\\times n$ (GiB) \\\\\n\\midrule\n']);
-for i = 1:height(I)
+[~, first] = unique(I.dataset + "|" + string(I.lambda), 'stable');  % constants do not depend on the start
+for i = first'
     fprintf(fid, '%s & %d & %d & %d & %s & %.4g & %.4g & %.6f & %s \\\\\n', I.dataset(i), ...
         I.m(i), I.n(i), I.nnz(i), tex_sci(I.lambda(i)), I.c1_upper(i), ...
         I.kappa_upper(i), I.ell_admissible(i), fmt_gib(I.dense_matrix_GiB(i)));
@@ -68,15 +80,24 @@ for i = 1:height(I)
     fprintf(fid, '%%   %s: n = %d, dense n-by-n matrix = %s GiB\n', I.dataset(i), I.n(i), ...
         fmt_gib(I.dense_matrix_GiB(i)));
 end
-fprintf(fid, '{\\footnotesize\n\\begin{longtable}{ll%s}\n', repmat('r', 1, numel(solverNames)));
+leftCols = 'll';
 header = 'Data set & $\lambda$';
+if multiStart
+    leftCols = 'lll';
+    header = 'Data set & Start & $\lambda$';
+end
+fprintf(fid, '{\\footnotesize\n\\begin{longtable}{%s%s}\n', leftCols, repmat('r', 1, numel(solverNames)));
 for s = 1:numel(solverNames)
     header = [header, sprintf(' & \\texttt{%s}', strrep(solverNames{s}, '_', '\_'))]; %#ok<AGROW>
 end
 fprintf(fid, '\\toprule %s \\\\\n\\midrule\n\\endfirsthead\n', header);
 fprintf(fid, '%s \\\\\n\\midrule\n\\endhead\n\\bottomrule\n\\endfoot\n', header);
 for i = 1:height(I)
-    fprintf(fid, '%s & %s', I.dataset(i), tex_sci(I.lambda(i)));
+    if multiStart
+        fprintf(fid, '%s & %s & %s', I.dataset(i), I.start(i), tex_sci(I.lambda(i)));
+    else
+        fprintf(fid, '%s & %s', I.dataset(i), tex_sci(I.lambda(i)));
+    end
     for s = 1:numel(solverNames)
         r = find(T.case_id == I.case_id(i) & T.solver == solverNames{s}, 1);
         if isempty(r)
@@ -149,6 +170,75 @@ S = cell2table(rows, 'VariableNames', {'set', 'solver', 'instances', 'attempted'
     'solved', 'in_common_set', 'commonly_solved', 'median_iterations', ...
     'median_function_evaluations', 'median_elapsed_seconds'});
 writetable(S, fullfile(outDir, 'logreg_summary.csv'));
+
+% ---------------- per data set (medians over its starts) ----------------
+groups = unique(I.dataset + "|" + string(I.lambda), 'stable');
+metrics = {'iterations', 'function_evaluations', 'elapsed_seconds'};
+rows = {};
+for g = 1:numel(groups)
+    inGroup = I.dataset + "|" + string(I.lambda) == groups(g);
+    caseIds = I.case_id(inGroup);
+    ds = I.dataset(find(inGroup, 1)); lambda = I.lambda(find(inGroup, 1));
+    solved = false(numel(caseIds), numel(solverNames));
+    attempted = false(numel(caseIds), numel(solverNames));
+    rowOf = zeros(numel(caseIds), numel(solverNames));
+    for s = 1:numel(solverNames)
+        for i = 1:numel(caseIds)
+            r = find(T.case_id == caseIds(i) & T.solver == solverNames{s}, 1);
+            if isempty(r), continue; end
+            rowOf(i, s) = r;
+            attempted(i, s) = T.status(r) ~= "not_run_dimension_cap";
+            solved(i, s) = T.success(r) == 1;
+        end
+    end
+    member = all(attempted, 1) & any(solved, 1);
+    common = all(solved(:, member), 2);
+    for s = 1:numel(solverNames)
+        med = NaN(1, 3);
+        if member(s) && any(common)
+            for m = 1:3
+                med(m) = median(T.(metrics{m})(rowOf(common, s)));
+            end
+        end
+        rows(end+1, :) = {ds, lambda, solverNames{s}, numel(caseIds), sum(attempted(:, s)), ...
+            sum(solved(:, s)), sum(common), med(1), med(2), med(3)}; %#ok<AGROW>
+    end
+end
+D = cell2table(rows, 'VariableNames', {'dataset', 'lambda', 'solver', 'starts', 'attempted', ...
+    'solved', 'commonly_solved', 'median_iterations', 'median_function_evaluations', ...
+    'median_elapsed_seconds'});
+D.dataset = string(D.dataset);
+writetable(D, fullfile(outDir, 'logreg_by_dataset.csv'));
+
+fid = fopen(fullfile(outDir, 'logreg_by_dataset.tex'), 'w');
+c3 = onCleanup(@() fclose(fid));
+fprintf(fid, '%% Generated by generate_logreg_tables.m. Entry: solved/starts (median FuncEvals\n');
+fprintf(fid, '%% over the starts solved by every solver attempted on all starts of the row).\n');
+fprintf(fid, '%% "NR" = not run (dimension cap).\n');
+fprintf(fid, '{\\footnotesize\n\\begin{tabular}{ll%s}\n\\toprule\n', repmat('r', 1, numel(solverNames)));
+fprintf(fid, 'Data set & $\\lambda$');
+for s = 1:numel(solverNames)
+    fprintf(fid, ' & \\texttt{%s}', strrep(solverNames{s}, '_', '\_'));
+end
+fprintf(fid, ' \\\\\n\\midrule\n');
+for g = 1:numel(groups)
+    Dg = D(D.dataset + "|" + string(D.lambda) == groups(g), :);
+    fprintf(fid, '%s & %s', strrep(Dg.dataset(1), '_', '\_'), tex_sci(Dg.lambda(1)));
+    for s = 1:height(Dg)
+        if Dg.attempted(s) == 0
+            entry = "NR";
+        elseif isnan(Dg.median_function_evaluations(s))
+            entry = sprintf('%d/%d', Dg.solved(s), Dg.starts(s));
+        else
+            entry = sprintf('%d/%d (%g)', Dg.solved(s), Dg.starts(s), ...
+                Dg.median_function_evaluations(s));
+        end
+        fprintf(fid, ' & %s', entry);
+    end
+    fprintf(fid, ' \\\\\n');
+end
+fprintf(fid, '\\bottomrule\n\\end{tabular}}\n');
+clear c3
 end
 
 function s = fmt_gib(g)

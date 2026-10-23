@@ -28,16 +28,31 @@ fprintf(fid, 'maxNumCompThreads: %d\n', maxNumCompThreads);
 fprintf(fid, 'CPU: %s\n', cpu_description());
 fprintf(fid, '\n[Suite]\n');
 if isfield(cfg, 'datasets')                       % LOGREG_CONFIG
-    fprintf(fid, 'l2-regularised logistic regression, F = grad phi, x0 = 0\n');
+    if isfield(cfg, 'starts') && ~isempty(cfg.starts) && strcmp(cfg.starts.rule, 'uniform')
+        fprintf(fid, ['l2-regularised logistic regression, F = grad phi; %d starts per data set, ', ...
+            'x0 = %g * rand(n, 1) drawn in order from RandStream(''mt19937ar'', ''Seed'', %d + d) ', ...
+            'for the d-th data set (same starts for every lambda and solver)\n'], ...
+            cfg.starts.count, cfg.starts.scale, cfg.starts.seed);
+    else
+        fprintf(fid, 'l2-regularised logistic regression, F = grad phi, x0 = 0\n');
+    end
     fprintf(fid, 'Data directory: %s\n', cfg.dataDirectory);
     for d = 1:numel(cfg.datasets)
-        fprintf(fid, 'Data set %s: file %s (LIBSVM %s)\n', cfg.datasets(d).name, ...
-            cfg.datasets(d).file, cfg.datasets(d).source);
+        rule = 'two-class';
+        if isfield(cfg.datasets(d), 'labelRule') && ~isempty(cfg.datasets(d).labelRule)
+            rule = cfg.datasets(d).labelRule;
+        end
+        fprintf(fid, 'Data set %s: file %s (LIBSVM %s), label rule %s\n', cfg.datasets(d).name, ...
+            cfg.datasets(d).file, cfg.datasets(d).source, rule);
     end
     fprintf(fid, 'lambda: %s\n', mat2str(cfg.lambdas));
     fprintf(fid, 'Intercept column (regularised): %d\n', cfg.addIntercept);
     fprintf(fid, '\n[Protocol, identical for all solvers]\n');
-    fprintf(fid, 'Success iff ||F(x_k)||_2 <= %g * ||F(x_0)||_2\n', cfg.relativeTolerance);
+    if isfield(cfg, 'absoluteTolerance') && ~isempty(cfg.absoluteTolerance)
+        fprintf(fid, 'Success iff ||F(x_k)||_2 <= %g\n', cfg.absoluteTolerance);
+    else
+        fprintf(fid, 'Success iff ||F(x_k)||_2 <= %g * ||F(x_0)||_2\n', cfg.relativeTolerance);
+    end
 else
     fprintf(fid, 'Dimensions: %s\n', mat2str(cfg.dimensions));
     fprintf(fid, 'Problems: %s\n', mat2str(cfg.problemIds));

@@ -16,6 +16,22 @@ function rawFile = logreg_controller(cfg)
 %   for all solvers, the absolute tolerance is the same for all solvers on
 %   an instance; it is logged in the column "tolerance".
 %   Timing, failure handling and resume are those of BENCHMARK_CONTROLLER.
+%
+%   Optional settings (absent in LOGREG_CONFIG, which keeps the behaviour
+%   above):
+%     cfg.absoluteTolerance  success iff ||F(x_k)|| <= this value (then
+%                            cfg.relativeTolerance must be empty or absent)
+%     cfg.starts             struct with fields rule = 'zero' (default) or
+%                            'uniform', count, scale and seed. 'uniform':
+%                            count starts x0 = scale * rand(n, 1) per data
+%                            set, drawn in order from
+%                            RandStream('mt19937ar', 'Seed', seed + d) for
+%                            the d-th data set; the same starts are used for
+%                            every lambda and every solver. Case ids get the
+%                            suffix _rand01, _rand02, ..., the column start
+%                            the value rand01, rand02, ...
+%     cfg.datasets(d).labelRule  label rule of READ_LIBSVM ('two-class' if
+%                            absent or empty; 'sign' for multi-class files)
 
 validate(cfg);
 outDir = cfg.outputDirectory;
@@ -31,66 +47,81 @@ if cfg.warmUp
     warm_up(solvers, cfg);
 end
 
+starts = start_settings(cfg);
+useAbsolute = isfield(cfg, 'absoluteTolerance') && ~isempty(cfg.absoluteTolerance);
 instances = {};
 for dsIndex = 1:numel(cfg.datasets)
     ds = cfg.datasets(dsIndex);
-    [A, b, info] = read_libsvm(fullfile(cfg.dataDirectory, ds.file));
+    labelRule = 'two-class';
+    if isfield(ds, 'labelRule') && ~isempty(ds.labelRule), labelRule = ds.labelRule; end
+    [A, b, info] = read_libsvm(fullfile(cfg.dataDirectory, ds.file), true, labelRule);
     if cfg.addIntercept
         A = [A, ones(size(A, 1), 1)]; %#ok<AGROW> one extra column
     end
     n = size(A, 2);
+    [X0, startNames] = make_starts(starts, n, dsIndex);
     for lambda = cfg.lambdas
         [problem, C] = logreg_problem(A, b, lambda);
-        caseId = sprintf('LR_%s_lambda%.0e', ds.name, lambda);
         problem.id = dsIndex; problem.name = ds.name; problem.group = 'logreg';
         problem.dimension = n;
-        x0 = zeros(n, 1);
-        normF0 = norm(problem.F(x0));          % setup only; not counted
-        tolerance = cfg.relativeTolerance * normF0;
-        instances(end+1, :) = {caseId, ds.name, info.m, n, C.nnz, lambda, ...
-            C.c2, C.LUpper, C.c1Upper, C.c1Upper / C.c2, C.LEstimate, ...
-            C.ellAdmissible, normF0, tolerance, 8 * n^2 / 2^30}; %#ok<AGROW>
+        for j = 1:size(X0, 2)
+            x0 = X0(:, j);
+            caseId = sprintf('LR_%s_lambda%.0e', ds.name, lambda);
+            if ~strcmp(starts.rule, 'zero')
+                caseId = sprintf('%s_%s', caseId, startNames{j});
+            end
+            normF0 = norm(problem.F(x0));          % setup only; not counted
+            if useAbsolute
+                tolerance = cfg.absoluteTolerance;
+            else
+                tolerance = cfg.relativeTolerance * normF0;
+            end
+            instances(end+1, :) = {caseId, ds.name, startNames{j}, info.m, n, ...
+                C.nnz, lambda, C.c2, C.LUpper, C.c1Upper, C.c1Upper / C.c2, ...
+                C.LEstimate, C.ellAdmissible, normF0, tolerance, 8 * n^2 / 2^30, ...
+                info.labelMap}; %#ok<AGROW>
 
-        caseHistory = struct();
-        for s = 1:numel(solvers)
-            solver = solvers(s);
-            if isKey(done, [caseId '|' solver.name]), continue; end
-            runId = runId + 1;
-            options = bm_merge_structs(cfg.protocol, solver.options);
-            options.tolerance = tolerance;
-            if ~isempty(solver.instanceOptions)
-                options = bm_merge_structs(options, solver.instanceOptions(C));
+            caseHistory = struct();
+            for s = 1:numel(solvers)
+                solver = solvers(s);
+                if isKey(done, [caseId '|' solver.name]), continue; end
+                runId = runId + 1;
+                options = bm_merge_structs(cfg.protocol, solver.options);
+                options.tolerance = tolerance;
+                if ~isempty(solver.instanceOptions)
+                    options = bm_merge_structs(options, solver.instanceOptions(C));
+                end
+                [result, wall, cpu] = bm_timed_call(solver, problem, x0, options, cfg);
+                row = {runId, caseId, 'logreg', ds.name, n, startNames{j}, solver.name, ...
+                    result.status, double(result.success), result.iterations, ...
+                    result.functionEvaluations, result.invalidEvaluations, ...
+                    result.restarts, result.finalResidual, wall, cpu, tolerance, ...
+                    cfg.protocol.maxIterations, cfg.protocol.maxFunctionEvaluations, ...
+                    char(datetime('now', 'Format', 'yyyy-MM-dd''T''HH:mm:ss')), ...
+                    result.message};
+                bm_raw_log('write', fid, row);
+                if cfg.saveHistories
+                    caseHistory.(solver.name) = result.history;
+                end
+                if cfg.verbose
+                    fprintf('%5d  %-32s %-22s %-26s it=%4d fe=%5d relres=%9.2e t=%8.3fs\n', ...
+                        runId, caseId, solver.name, result.status, result.iterations, ...
+                        result.functionEvaluations, result.finalResidual / normF0, wall);
+                end
+                clear result
             end
-            [result, wall, cpu] = bm_timed_call(solver, problem, x0, options, cfg);
-            row = {runId, caseId, 'logreg', ds.name, n, 'zero', solver.name, ...
-                result.status, double(result.success), result.iterations, ...
-                result.functionEvaluations, result.invalidEvaluations, ...
-                result.restarts, result.finalResidual, wall, cpu, tolerance, ...
-                cfg.protocol.maxIterations, cfg.protocol.maxFunctionEvaluations, ...
-                char(datetime('now', 'Format', 'yyyy-MM-dd''T''HH:mm:ss')), ...
-                result.message};
-            bm_raw_log('write', fid, row);
-            if cfg.saveHistories
-                caseHistory.(solver.name) = result.history;
+            if cfg.saveHistories && ~isempty(fieldnames(caseHistory))
+                bm_save_history(fullfile(histDir, [caseId '.mat']), caseHistory);
             end
-            if cfg.verbose
-                fprintf('%5d  %-26s %-22s %-26s it=%4d fe=%5d relres=%9.2e t=%8.3fs\n', ...
-                    runId, caseId, solver.name, result.status, result.iterations, ...
-                    result.functionEvaluations, result.finalResidual / normF0, wall);
-            end
-            clear result
-        end
-        if cfg.saveHistories && ~isempty(fieldnames(caseHistory))
-            bm_save_history(fullfile(histDir, [caseId '.mat']), caseHistory);
         end
         clear problem
     end
     clear A b
 end
 
-I = cell2table(instances, 'VariableNames', {'case_id', 'dataset', 'm', 'n', ...
+I = cell2table(instances, 'VariableNames', {'case_id', 'dataset', 'start', 'm', 'n', ...
     'nnz', 'lambda', 'c2', 'L_upper', 'c1_upper', 'kappa_upper', 'L_estimate', ...
-    'ell_admissible', 'norm_F0', 'tolerance', 'dense_matrix_GiB'});
+    'ell_admissible', 'norm_F0', 'tolerance', 'dense_matrix_GiB', 'label_map'});
 writetable(I, fullfile(outDir, 'instances.csv'));
 if cfg.verbose
     fprintf('Logistic regression benchmark finished: %d instances.\n', height(I));
@@ -100,7 +131,7 @@ end
 % ======================================================================
 function validate(cfg)
 required = {'dataDirectory', 'datasets', 'lambdas', 'addIntercept', ...
-    'relativeTolerance', 'protocol', 'solvers', 'timingRepeats', 'warmUp', ...
+    'protocol', 'solvers', 'timingRepeats', 'warmUp', ...
     'resume', 'stopOnError', 'saveHistories', 'verbose', 'outputDirectory'};
 missing = setdiff(required, fieldnames(cfg));
 if ~isempty(missing)
@@ -109,8 +140,26 @@ end
 if isempty(cfg.lambdas) || any(~(cfg.lambdas > 0 & isfinite(cfg.lambdas)))
     error('bm:config', 'cfg.lambdas must contain positive finite values.');
 end
-if ~(isscalar(cfg.relativeTolerance) && cfg.relativeTolerance > 0 && cfg.relativeTolerance < 1)
+hasRelative = isfield(cfg, 'relativeTolerance') && ~isempty(cfg.relativeTolerance);
+hasAbsolute = isfield(cfg, 'absoluteTolerance') && ~isempty(cfg.absoluteTolerance);
+if hasRelative == hasAbsolute
+    error('bm:config', 'Set exactly one of cfg.relativeTolerance and cfg.absoluteTolerance.');
+end
+if hasRelative && ~(isscalar(cfg.relativeTolerance) && cfg.relativeTolerance > 0 && ...
+        cfg.relativeTolerance < 1)
     error('bm:config', 'cfg.relativeTolerance must lie in (0, 1).');
+end
+if hasAbsolute && ~(isscalar(cfg.absoluteTolerance) && cfg.absoluteTolerance > 0 && ...
+        isfinite(cfg.absoluteTolerance))
+    error('bm:config', 'cfg.absoluteTolerance must be a positive finite scalar.');
+end
+start_settings(cfg);                       % validates cfg.starts
+for d = 1:numel(cfg.datasets)
+    if isfield(cfg.datasets(d), 'labelRule') && ~isempty(cfg.datasets(d).labelRule) && ...
+            ~ismember(cfg.datasets(d).labelRule, {'two-class', 'sign'})
+        error('bm:config', 'Data set %s: unknown labelRule ''%s''.', ...
+            cfg.datasets(d).name, cfg.datasets(d).labelRule);
+    end
 end
 names = {cfg.solvers.name};
 if numel(unique(names)) ~= numel(names) || ~all(cellfun(@isvarname, names))
@@ -139,6 +188,43 @@ if ~isempty(missingFiles)
         'https://www.csie.ntu.edu.tw/~cjlin/libsvmtools/datasets/binary.html ', ...
         'and decompress the .bz2 files.'], cfg.dataDirectory, strjoin(missingFiles, ', '));
 end
+end
+
+function starts = start_settings(cfg)
+% cfg.starts with defaults; rule 'zero' (one start, x0 = 0) when absent.
+starts = struct('rule', 'zero', 'count', 1, 'scale', NaN, 'seed', NaN);
+if ~isfield(cfg, 'starts') || isempty(cfg.starts), return; end
+names = fieldnames(cfg.starts);
+for i = 1:numel(names)
+    starts.(names{i}) = cfg.starts.(names{i});
+end
+switch starts.rule
+    case 'zero'
+        starts.count = 1;
+    case 'uniform'
+        ok = isscalar(starts.count) && starts.count >= 1 && starts.count == floor(starts.count) && ...
+            isscalar(starts.scale) && starts.scale > 0 && isfinite(starts.scale) && ...
+            isscalar(starts.seed) && starts.seed >= 0 && starts.seed == floor(starts.seed);
+        if ~ok
+            error('bm:config', ['cfg.starts (uniform) needs an integer count >= 1, a ', ...
+                'positive scale and a nonnegative integer seed.']);
+        end
+    otherwise
+        error('bm:config', 'Unknown cfg.starts.rule ''%s'' (use ''zero'' or ''uniform'').', ...
+            starts.rule);
+end
+end
+
+function [X0, names] = make_starts(starts, n, dsIndex)
+% Columns of X0 are the starting points of data set number dsIndex.
+if strcmp(starts.rule, 'zero')
+    X0 = zeros(n, 1);
+    names = {'zero'};
+    return;
+end
+rs = RandStream('mt19937ar', 'Seed', starts.seed + dsIndex);
+X0 = starts.scale * rand(rs, n, starts.count);
+names = arrayfun(@(j) sprintf('rand%02d', j), 1:starts.count, 'UniformOutput', false);
 end
 
 function warm_up(solvers, cfg)
