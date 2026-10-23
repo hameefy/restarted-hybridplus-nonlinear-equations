@@ -6,12 +6,17 @@ function cfg = logreg_small_config()
 %   of l2-regularised logistic regression (LOGREG_PROBLEM),
 %     G(u) = (1/N) sum_i log(1 + exp(-c_i l_i'u)) + (eta/2) ||u||^2,
 %   on the eleven LIBSVM files w1a.t-w8a.t, svmguide4.t, phishing.txt and
-%   fourclass_scale.txt, with eleven random starts per data set. It
-%   complements LOGREG_CONFIG (five large data sets, lambda = 1e-4, x0 = 0),
+%   fourclass_scale.txt, with eleven random starts per data set, for
+%   eta = 0.1 (first draft) and eta = 1e-4 (the value of LOGREG_CONFIG). It
+%   is added to LOGREG_CONFIG (five large data sets, lambda = 1e-4, x0 = 0),
 %   whose settings and results are unchanged.
 %
-%   Settings taken from the experiment of the first draft (data sets, eta,
-%   starting points, eleven starts, no intercept, tolerance and budgets),
+%   Decisions of the authors (23 Oct 2026): the eleven data sets of the
+%   first draft; both eta = 0.1 and eta = 1e-4, with the budgets of
+%   LOGREG_CONFIG (5000 iterations, 10000 residual evaluations) for both;
+%   starting points and no intercept as in the first draft.
+%   Settings taken from the experiment of the first draft (data sets,
+%   eta = 0.1, starting points, eleven starts, no intercept, tolerance),
 %   with these corrections of its script:
 %     - the same budgets for every solver (the first script applied the
 %       evaluation budget to one solver only);
@@ -55,7 +60,7 @@ cfg.datasets(end+1) = struct('name', 'fourclass', 'file', 'fourclass_scale.txt',
 % ------------------------------------------------------------------
 % Problem and starting points
 % ------------------------------------------------------------------
-cfg.lambdas = 0.1;                  % eta = 0.1, as in the first draft
+cfg.lambdas = [0.1, 1e-4];          % first draft; value of LOGREG_CONFIG
 cfg.addIntercept = false;           % as in the first draft (n = number of features)
 cfg.starts = struct('rule', 'uniform', 'count', 11, 'scale', 0.5, 'seed', 42);
 cfg.relativeTolerance = [];
@@ -66,8 +71,8 @@ cfg.absoluteTolerance = 1e-6;       % success iff ||F(u_k)|| <= 1e-6, as in the 
 % ------------------------------------------------------------------
 cfg.protocol = struct( ...
     'tolerance', NaN, ...           % replaced by cfg.absoluteTolerance in the controller
-    'maxIterations', 1000, ...
-    'maxFunctionEvaluations', 2000, ...
+    'maxIterations', 5000, ...      % as in LOGREG_CONFIG, for both values of eta
+    'maxFunctionEvaluations', 10000, ...
     'recordHistory', true);
 
 % ------------------------------------------------------------------
@@ -94,10 +99,14 @@ cfg.importRuns = [];                % every solver is run
 
 % ------------------------------------------------------------------
 % Analysis: profiles over all cases; residual histories of the first
-% start of every data set (one figure each)
+% start of every data set, for each eta (one figure each)
 % ------------------------------------------------------------------
 cfg.dimensions = Inf;               % no dimension loop; used by BENCHMARK_SUBSETS only
 cfg.analysis = large.analysis;
-cfg.analysis.historyCases = arrayfun(@(d) sprintf('LR_%s_lambda%.0e_rand01', ...
-    d.name, cfg.lambdas(1)), cfg.datasets, 'UniformOutput', false);
+cfg.analysis.historyCases = {};
+for lambda = cfg.lambdas
+    cfg.analysis.historyCases = [cfg.analysis.historyCases, arrayfun(@(d) ...
+        sprintf('LR_%s_lambda%.0e_rand01', d.name, lambda), cfg.datasets, ...
+        'UniformOutput', false)];
+end
 end
