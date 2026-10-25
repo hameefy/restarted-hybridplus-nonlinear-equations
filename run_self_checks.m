@@ -29,6 +29,7 @@ checks = {
     @check_logreg_small_config
     @check_logreg_random_starts
     @check_logreg_sweep
+    @check_logreg_large_1overm
     @check_sensitivity_config
     @check_tuning_config
     @check_tuning_selection
@@ -918,6 +919,74 @@ assert(contains(proto, 'lambda = 1/m added') && contains(proto, 'x0 = 0 added') 
     contains(proto, 'Runs reused'), 'protocol.txt does not record the sweep settings.');
 assert(exist(fullfile(cfg.outputDirectory, 'histories_plots', ...
     'history_LR_one_lambda1overm_zero.pdf'), 'file') == 2, 'History plot of x0 = 0 missing.');
+end
+
+function check_logreg_large_1overm()
+% Configuration: that of LOGREG_CONFIG with lambda = 1/m only, every solver run
+cfg = logreg_large_1overm_config();
+large = logreg_config();
+assert(isempty(cfg.lambdas) && cfg.lambdaPerSample && isempty(cfg.importRuns) && ...
+    all([cfg.solvers.enabled]), 'lambda = 1/m only, no import and all solvers are required.');
+assert(isequal({cfg.datasets.name}, {large.datasets.name}) && cfg.addIntercept && ...
+    cfg.relativeTolerance == large.relativeTolerance && isequaln(cfg.protocol, large.protocol) && ...
+    cfg.timingRepeats == large.timingRepeats && ...
+    (~isfield(cfg, 'starts') || isempty(cfg.starts)), ...
+    'Data sets, intercept, x0 = 0, tolerance, budgets or timing differ from LOGREG_CONFIG.');
+assert(isequal({cfg.solvers.name}, {large.solvers.name}), 'Solvers differ from LOGREG_CONFIG.');
+for s = 1:numel(cfg.solvers)
+    a = cfg.solvers(s).options; b = large.solvers(s).options;
+    same = isequal(sort(fieldnames(a)), sort(fieldnames(b)));
+    for f = fieldnames(a)'
+        if ~same, break; end
+        if isa(a.(f{1}), 'function_handle')     % separately created handles never compare equal
+            same = isa(b.(f{1}), 'function_handle') && strcmp(func2str(a.(f{1})), func2str(b.(f{1})));
+        else
+            same = isequal(a.(f{1}), b.(f{1}));
+        end
+    end
+    assert(same, 'Solver %s has other options than in LOGREG_CONFIG.', cfg.solvers(s).name);
+end
+root = fileparts(which('logreg_config'));
+assert(~ismember(cfg.outputDirectory, {large.outputDirectory, fullfile(root, 'results_logreg'), ...
+    fullfile(root, 'results_logreg_timing')}), 'The run would write into another results folder.');
+assert(isequal(cfg.analysis.historyCases, {'LR_a9a_lambda1overm', 'LR_w8a_lambda1overm', ...
+    'LR_realsim_lambda1overm', 'LR_rcv1_lambda1overm', 'LR_news20_lambda1overm'}), ...
+    'History plots are not one per data set.');
+% An empty cfg.lambdas is refused without lambdaPerSample
+bad = cfg; bad.lambdaPerSample = false;
+try
+    logreg_controller(bad);
+    error('bm:selfcheck', 'An empty cfg.lambdas was accepted.');
+catch err
+    assert(strcmp(err.identifier, 'bm:config'), 'Wrong error for empty lambdas: %s', err.message);
+end
+% Pipeline on a synthetic data set: lambda = 1/m, x0 = 0, intercept, relative tolerance
+folder = fullfile(tempdir, sprintf('rhp_logreg_1overm_%s', ...
+    char(datetime('now', 'Format', 'yyyyMMddHHmmssSSS'))));
+mkdir(folder);
+cleanup = onCleanup(@() rmdir(folder, 's'));
+[A, b] = synthetic_logreg_data(33, 80, 5);
+write_libsvm(fullfile(folder, 'one'), A, b);
+cfg.dataDirectory = folder;
+cfg.datasets = struct('name', 'one', 'file', 'one', 'source', 'synthetic');
+cfg.timingRepeats = 1;
+cfg.verbose = false;
+cfg.outputDirectory = fullfile(folder, 'out');
+cfg.analysis.historyCases = {'LR_one_lambda1overm'};
+write_protocol(cfg);
+T = load_benchmark_results(logreg_controller(cfg));
+assert(height(T) == numel(cfg.solvers) && all(T.case_id == "LR_one_lambda1overm") && ...
+    all(T.start == "zero") && ~any(T.status == "implementation_error"), ...
+    'The lambda = 1/m pipeline did not run every solver once from x0 = 0.');
+I = readtable(fullfile(cfg.outputDirectory, 'instances.csv'), 'TextType', 'string');
+problem = logreg_problem([A, ones(80, 1)], b, 1 / 80);
+normF0 = norm(problem.F(zeros(6, 1)));
+assert(height(I) == 1 && I.n == 6 && abs(I.lambda - 1 / 80) <= 1e-15 && I.lambda_rule == "1/m" && ...
+    abs(I.norm_F0 - normF0) <= 1e-12 * normF0 && all(abs(T.tolerance - 1e-6 * normF0) <= 1e-18), ...
+    'lambda = 1/m, the intercept or the relative tolerance is not used as documented.');
+export_logreg_outputs(cfg);
+assert(exist(fullfile(cfg.outputDirectory, 'histories_plots', 'history_LR_one_lambda1overm.pdf'), ...
+    'file') == 2, 'History plot of the lambda = 1/m case missing.');
 end
 
 function check_sensitivity_config()

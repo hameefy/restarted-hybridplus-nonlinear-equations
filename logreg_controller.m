@@ -37,7 +37,8 @@ function rawFile = logreg_controller(cfg)
 %     cfg.lambdaPerSample    true: lambda = 1/m (m = number of samples of the
 %                            data set; the default C = 1 of LIBLINEAR) is
 %                            added after cfg.lambdas, with case ids
-%                            LR_<data set>_lambda1overm...; default false
+%                            LR_<data set>_lambda1overm...; default false.
+%                            With true, cfg.lambdas may be empty (1/m only).
 %     cfg.datasets(d).labelRule  label rule of READ_LIBSVM ('two-class' if
 %                            absent or empty; 'sign' for multi-class files)
 
@@ -147,8 +148,10 @@ missing = setdiff(required, fieldnames(cfg));
 if ~isempty(missing)
     error('bm:config', 'Configuration is missing field(s): %s.', strjoin(missing, ', '));
 end
-if isempty(cfg.lambdas) || any(~(cfg.lambdas > 0 & isfinite(cfg.lambdas)))
-    error('bm:config', 'cfg.lambdas must contain positive finite values.');
+perSample = isfield(cfg, 'lambdaPerSample') && isequal(cfg.lambdaPerSample, true);
+if (isempty(cfg.lambdas) && ~perSample) || any(~(cfg.lambdas > 0 & isfinite(cfg.lambdas)))
+    error('bm:config', ['cfg.lambdas must contain positive finite values ', ...
+        '(it may be empty only with cfg.lambdaPerSample = true).']);
 end
 if numel(unique(arrayfun(@(v) sprintf('%.0e', v), cfg.lambdas, 'UniformOutput', false))) ...
         ~= numel(cfg.lambdas)
