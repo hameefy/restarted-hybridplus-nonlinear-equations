@@ -33,6 +33,9 @@ if isfield(cfg, 'datasets')                       % LOGREG_CONFIG
             'x0 = %g * rand(n, 1) drawn in order from RandStream(''mt19937ar'', ''Seed'', %d + d) ', ...
             'for the d-th data set (same starts for every lambda and solver)\n'], ...
             cfg.starts.count, cfg.starts.scale, cfg.starts.seed);
+        if isfield(cfg.starts, 'includeZero') && cfg.starts.includeZero
+            fprintf(fid, 'x0 = 0 added before the random starts (start "zero")\n');
+        end
     else
         fprintf(fid, 'l2-regularised logistic regression, F = grad phi, x0 = 0\n');
     end
@@ -46,6 +49,12 @@ if isfield(cfg, 'datasets')                       % LOGREG_CONFIG
             cfg.datasets(d).file, cfg.datasets(d).source, rule);
     end
     fprintf(fid, 'lambda: %s\n', mat2str(cfg.lambdas));
+    if isfield(cfg, 'lambdaPerSample') && cfg.lambdaPerSample
+        fprintf(fid, 'lambda = 1/m added for every data set (m = number of samples)\n');
+    end
+    if isfield(cfg, 'reuseRunsFrom') && ~isempty(cfg.reuseRunsFrom)
+        fprintf(fid, 'Runs reused (copied, not rerun) from: %s\n', cfg.reuseRunsFrom);
+    end
     fprintf(fid, 'Intercept column (regularised): %d\n', cfg.addIntercept);
     fprintf(fid, '\n[Protocol, identical for all solvers]\n');
     if isfield(cfg, 'absoluteTolerance') && ~isempty(cfg.absoluteTolerance)

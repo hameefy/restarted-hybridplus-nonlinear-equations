@@ -28,6 +28,7 @@ checks = {
     @check_logreg_pipeline
     @check_logreg_small_config
     @check_logreg_random_starts
+    @check_logreg_sweep
     @check_sensitivity_config
     @check_tuning_config
     @check_tuning_selection
@@ -806,6 +807,117 @@ T2 = load_benchmark_results(logreg_controller(cfg));
 [~, jj] = ismember(T2.case_id + "|" + T2.solver, T.case_id + "|" + T.solver);
 assert(isequal(T2.function_evaluations, T.function_evaluations(jj)) && ...
     isequal(T2.iterations, T.iterations(jj)), 'The random-start runs are not reproducible.');
+end
+
+function check_logreg_sweep()
+% Configuration of the lambda sweep
+cfg = logreg_sweep_config();
+small = logreg_small_config();
+assert(isequal(cfg.lambdas, [1e-1, 1e-2, 1e-3, 1e-4]) && cfg.lambdaPerSample && ...
+    cfg.starts.includeZero && cfg.starts.count == 11 && cfg.starts.scale == 0.5 && ...
+    cfg.starts.seed == 42 && strcmp(cfg.starts.rule, 'uniform') && isempty(cfg.reuseRunsFrom), ...
+    'Lambdas, starts or reuse of the lambda sweep changed.');
+assert(isequal({cfg.datasets.name}, {small.datasets.name}) && ...
+    isequaln(cfg.protocol, small.protocol) && cfg.absoluteTolerance == small.absoluteTolerance && ...
+    isequal({cfg.solvers.name}, {small.solvers.name}) && cfg.timingRepeats == 3 && ~cfg.addIntercept, ...
+    'The sweep must use the data sets, protocol and solvers of the small set.');
+assert(~strcmp(cfg.outputDirectory, small.outputDirectory), ...
+    'The sweep would write into results_logreg_small.');
+assert(numel(cfg.analysis.historyCases) == 55 && ...
+    strcmp(cfg.analysis.historyCases{1}, 'LR_w1a_lambda1e-01_zero') && ...
+    strcmp(cfg.analysis.historyCases{55}, 'LR_fourclass_lambda1overm_zero'), ...
+    'History plots are not one per data set and lambda (start x0 = 0).');
+
+% Pipeline on two synthetic data sets: x0 = 0 added, lambda = 1/m added, reuse
+folder = fullfile(tempdir, sprintf('rhp_logreg_sweep_%s', ...
+    char(datetime('now', 'Format', 'yyyyMMddHHmmssSSS'))));
+mkdir(folder);
+cleanup = onCleanup(@() rmdir(folder, 's'));
+[A1, b1] = synthetic_logreg_data(31, 70, 6);
+[A2, ~] = synthetic_logreg_data(32, 50, 4);
+write_libsvm(fullfile(folder, 'one'), A1, b1);
+labels2 = repmat([-3; -2; -1; 1; 2; 3], 9, 1); labels2 = labels2(1:50);
+write_libsvm(fullfile(folder, 'two'), A2, labels2);
+cfg.dataDirectory = folder;
+cfg.datasets = struct('name', {'one', 'two'}, 'file', {'one', 'two'}, ...
+    'source', {'synthetic', 'synthetic'}, 'labelRule', {'two-class', 'sign'});
+cfg.lambdas = 0.1;
+cfg.starts.count = 2;
+cfg.timingRepeats = 1;
+cfg.verbose = false;
+cfg.analysis.historyCases = {'LR_one_lambda1overm_zero'};
+nSolvers = numel(cfg.solvers);
+
+src = cfg;                                   % earlier run: random starts, fixed lambda only
+src.lambdaPerSample = false;
+src.starts.includeZero = false;
+src.outputDirectory = fullfile(folder, 'src');
+S = load_benchmark_results(logreg_controller(src));
+
+cfg.reuseRunsFrom = src.outputDirectory;
+cfg.outputDirectory = fullfile(folder, 'out');
+write_protocol(cfg);
+assert(bm_reuse_runs(cfg), 'The earlier runs were not copied.');
+assert(~bm_reuse_runs(cfg), 'Runs were copied into a run that has already started.');
+T = load_benchmark_results(logreg_controller(cfg));
+assert(height(T) == 2 * 2 * 3 * nSolvers, 'Sweep pipeline produced %d rows, expected %d.', ...
+    height(T), 12 * nSolvers);
+assert(~any(T.status == "implementation_error"), 'Implementation error: %s', ...
+    strjoin(T.message(T.status == "implementation_error"), ' | '));
+assert(isequal(sort(unique(T.start))', ["rand01", "rand02", "zero"]), 'Start labels wrong.');
+[isOld, kk] = ismember(T.case_id + "|" + T.solver, S.case_id + "|" + S.solver);
+assert(sum(isOld) == height(S) && isequal(T.timestamp(isOld), S.timestamp(kk(isOld))) && ...
+    isequal(T.run_id(isOld), S.run_id(kk(isOld))), 'Reused runs were rerun or altered.');
+I = readtable(fullfile(cfg.outputDirectory, 'instances.csv'), 'TextType', 'string');
+Isrc = readtable(fullfile(src.outputDirectory, 'instances.csv'), 'TextType', 'string');
+m = [70, 50];
+data = {A1, b1; A2, sign(labels2)};
+for d = 1:2
+    rows = I.dataset == cfg.datasets(d).name & I.lambda_rule == "1/m";
+    assert(sum(rows) == 3 && all(abs(I.lambda(rows) - 1 / m(d)) <= 1e-15) && ...
+        all(startsWith(I.case_id(rows), sprintf('LR_%s_lambda1overm_', cfg.datasets(d).name))), ...
+        'Data set %s: lambda = 1/m is not used as documented.', cfg.datasets(d).name);
+    for lambda = [0.1, 1 / m(d)]
+        problem = logreg_problem(data{d, 1}, data{d, 2}, lambda);
+        normF0 = norm(problem.F(zeros(size(data{d, 1}, 2), 1)));
+        r = I.dataset == cfg.datasets(d).name & abs(I.lambda - lambda) <= 1e-15 & I.start == "zero";
+        assert(sum(r) == 1 && abs(I.norm_F0(r) - normF0) <= 1e-12 * normF0, ...
+            'Data set %s: the start zero is not x0 = 0.', cfg.datasets(d).name);
+    end
+end
+[isRand, jj] = ismember(Isrc.case_id, I.case_id);
+assert(all(isRand) && isequal(I.norm_F0(jj), Isrc.norm_F0), ...
+    'Adding x0 = 0 changed the random starts.');
+H = load(fullfile(cfg.outputDirectory, 'histories', 'LR_one_lambda1overm_zero.mat'));
+assert(all(cellfun(@(s) isfield(H.caseHistory, s), {cfg.solvers.name})), ...
+    'The history of a new case is incomplete.');
+% a fresh run without reuse gives the same counters
+fresh = cfg;
+fresh.reuseRunsFrom = '';
+fresh.outputDirectory = fullfile(folder, 'fresh');
+F = load_benchmark_results(logreg_controller(fresh));
+[~, ff] = ismember(T.case_id + "|" + T.solver, F.case_id + "|" + F.solver);
+assert(all(ff > 0) && isequal(T.function_evaluations, F.function_evaluations(ff)) && ...
+    isequal(T.iterations, F.iterations(ff)), 'Reuse is not equivalent to a rerun.');
+% foreign runs are refused
+other = cfg;
+other.lambdas = 1e-2;
+other.outputDirectory = fullfile(folder, 'other');
+try
+    bm_reuse_runs(other);
+    error('bm:selfcheck', 'Foreign runs were accepted.');
+catch err
+    assert(strcmp(err.identifier, 'bm:config'), 'Wrong error for foreign runs: %s', err.message);
+end
+export_logreg_outputs(cfg);
+tex = fileread(fullfile(cfg.outputDirectory, 'tables', 'logreg_by_dataset.tex'));
+assert(contains(tex, '$1.43\cdot10^{-2}$') && contains(tex, '$2\cdot10^{-2}$'), ...
+    'logreg_by_dataset.tex does not show lambda = 1/m.');
+proto = fileread(fullfile(cfg.outputDirectory, 'protocol.txt'));
+assert(contains(proto, 'lambda = 1/m added') && contains(proto, 'x0 = 0 added') && ...
+    contains(proto, 'Runs reused'), 'protocol.txt does not record the sweep settings.');
+assert(exist(fullfile(cfg.outputDirectory, 'histories_plots', ...
+    'history_LR_one_lambda1overm_zero.pdf'), 'file') == 2, 'History plot of x0 = 0 missing.');
 end
 
 function check_sensitivity_config()

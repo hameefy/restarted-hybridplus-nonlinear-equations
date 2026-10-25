@@ -255,6 +255,6 @@ mant = v / 10^e;
 if abs(mant - 1) < 1e-12
     s = sprintf('$10^{%d}$', e);
 else
-    s = sprintf('$%g\\cdot10^{%d}$', mant, e);
+    s = sprintf('$%.3g\\cdot10^{%d}$', mant, e);
 end
 end

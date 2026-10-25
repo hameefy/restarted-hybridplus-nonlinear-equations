@@ -30,6 +30,14 @@ function rawFile = logreg_controller(cfg)
 %                            every lambda and every solver. Case ids get the
 %                            suffix _rand01, _rand02, ..., the column start
 %                            the value rand01, rand02, ...
+%                            Optional field includeZero (default false;
+%                            'uniform' only): x0 = 0 is added before the
+%                            random starts (suffix _zero, start zero); the
+%                            random starts are unchanged.
+%     cfg.lambdaPerSample    true: lambda = 1/m (m = number of samples of the
+%                            data set; the default C = 1 of LIBLINEAR) is
+%                            added after cfg.lambdas, with case ids
+%                            LR_<data set>_lambda1overm...; default false
 %     cfg.datasets(d).labelRule  label rule of READ_LIBSVM ('two-class' if
 %                            absent or empty; 'sign' for multi-class files)
 
@@ -60,13 +68,15 @@ for dsIndex = 1:numel(cfg.datasets)
     end
     n = size(A, 2);
     [X0, startNames] = make_starts(starts, n, dsIndex);
-    for lambda = cfg.lambdas
+    [lambdaValues, lambdaTags, lambdaRules] = lambda_list(cfg, info.m);
+    for q = 1:numel(lambdaValues)
+        lambda = lambdaValues(q);
         [problem, C] = logreg_problem(A, b, lambda);
         problem.id = dsIndex; problem.name = ds.name; problem.group = 'logreg';
         problem.dimension = n;
         for j = 1:size(X0, 2)
             x0 = X0(:, j);
-            caseId = sprintf('LR_%s_lambda%.0e', ds.name, lambda);
+            caseId = sprintf('LR_%s_%s', ds.name, lambdaTags{q});
             if ~strcmp(starts.rule, 'zero')
                 caseId = sprintf('%s_%s', caseId, startNames{j});
             end
@@ -79,7 +89,7 @@ for dsIndex = 1:numel(cfg.datasets)
             instances(end+1, :) = {caseId, ds.name, startNames{j}, info.m, n, ...
                 C.nnz, lambda, C.c2, C.LUpper, C.c1Upper, C.c1Upper / C.c2, ...
                 C.LEstimate, C.ellAdmissible, normF0, tolerance, 8 * n^2 / 2^30, ...
-                info.labelMap}; %#ok<AGROW>
+                info.labelMap, lambdaRules{q}}; %#ok<AGROW>
 
             caseHistory = struct();
             for s = 1:numel(solvers)
@@ -121,7 +131,7 @@ end
 
 I = cell2table(instances, 'VariableNames', {'case_id', 'dataset', 'start', 'm', 'n', ...
     'nnz', 'lambda', 'c2', 'L_upper', 'c1_upper', 'kappa_upper', 'L_estimate', ...
-    'ell_admissible', 'norm_F0', 'tolerance', 'dense_matrix_GiB', 'label_map'});
+    'ell_admissible', 'norm_F0', 'tolerance', 'dense_matrix_GiB', 'label_map', 'lambda_rule'});
 writetable(I, fullfile(outDir, 'instances.csv'));
 if cfg.verbose
     fprintf('Logistic regression benchmark finished: %d instances.\n', height(I));
@@ -139,6 +149,13 @@ if ~isempty(missing)
 end
 if isempty(cfg.lambdas) || any(~(cfg.lambdas > 0 & isfinite(cfg.lambdas)))
     error('bm:config', 'cfg.lambdas must contain positive finite values.');
+end
+if numel(unique(arrayfun(@(v) sprintf('%.0e', v), cfg.lambdas, 'UniformOutput', false))) ...
+        ~= numel(cfg.lambdas)
+    error('bm:config', 'cfg.lambdas must differ in the format %%.0e (used in the case ids).');
+end
+if isfield(cfg, 'lambdaPerSample') && ~(isscalar(cfg.lambdaPerSample) && islogical(cfg.lambdaPerSample))
+    error('bm:config', 'cfg.lambdaPerSample must be true or false.');
 end
 hasRelative = isfield(cfg, 'relativeTolerance') && ~isempty(cfg.relativeTolerance);
 hasAbsolute = isfield(cfg, 'absoluteTolerance') && ~isempty(cfg.absoluteTolerance);
@@ -192,14 +209,20 @@ end
 
 function starts = start_settings(cfg)
 % cfg.starts with defaults; rule 'zero' (one start, x0 = 0) when absent.
-starts = struct('rule', 'zero', 'count', 1, 'scale', NaN, 'seed', NaN);
+starts = struct('rule', 'zero', 'count', 1, 'scale', NaN, 'seed', NaN, 'includeZero', false);
 if ~isfield(cfg, 'starts') || isempty(cfg.starts), return; end
 names = fieldnames(cfg.starts);
 for i = 1:numel(names)
     starts.(names{i}) = cfg.starts.(names{i});
 end
+if ~(isscalar(starts.includeZero) && islogical(starts.includeZero))
+    error('bm:config', 'cfg.starts.includeZero must be true or false.');
+end
 switch starts.rule
     case 'zero'
+        if starts.includeZero
+            error('bm:config', 'cfg.starts.includeZero applies to the rule ''uniform'' only.');
+        end
         starts.count = 1;
     case 'uniform'
         ok = isscalar(starts.count) && starts.count >= 1 && starts.count == floor(starts.count) && ...
@@ -225,6 +248,22 @@ end
 rs = RandStream('mt19937ar', 'Seed', starts.seed + dsIndex);
 X0 = starts.scale * rand(rs, n, starts.count);
 names = arrayfun(@(j) sprintf('rand%02d', j), 1:starts.count, 'UniformOutput', false);
+if starts.includeZero
+    X0 = [zeros(n, 1), X0];
+    names = [{'zero'}, names];
+end
+end
+
+function [values, tags, rules] = lambda_list(cfg, m)
+% Values of lambda for a data set with m samples, their case-id tags and rules.
+values = cfg.lambdas(:)';
+tags = arrayfun(@(v) sprintf('lambda%.0e', v), values, 'UniformOutput', false);
+rules = repmat({'fixed'}, 1, numel(values));
+if isfield(cfg, 'lambdaPerSample') && cfg.lambdaPerSample
+    values(end+1) = 1 / m;
+    tags{end+1} = 'lambda1overm';
+    rules{end+1} = '1/m';
+end
 end
 
 function warm_up(solvers, cfg)
