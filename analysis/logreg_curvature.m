@@ -21,6 +21,19 @@ function [T, X, skipped] = logreg_curvature(cfg, maxDimension)
 %                     solution; kappa_star = L_star / mu_star
 %     count_2lambda, count_10lambda  number of eigenvalues of J(x*) that are
 %                     <= 2 lambda and <= 10 lambda
+%     rank_A          numerical rank r of A (singular values above
+%                     max(m, n) * eps(sigma_1)); sigma_ratio = sigma_n / sigma_1.
+%                     On null(A), J(x) = lambda I for every x.
+%     mu_range_upper  lambda + sigma_r^2/(4m), an upper bound for the smallest
+%                     eigenvalue of J(x) restricted to range(A') at every x
+%     mu_star_range   smallest eigenvalue of J(x*) restricted to range(A')
+%                     (V_r' J(x*) V_r, V_r the right singular vectors of the
+%                     r nonzero singular values). From x0 = 0, every iterate
+%                     of a method whose steps are combinations of values of F
+%                     lies in range(A') in exact arithmetic, since F(x) is in
+%                     range(A') for x in range(A').
+%     count_range_2lambda, count_range_10lambda  eigenvalues of V_r' J(x*) V_r
+%                     that are <= 2 lambda and <= 10 lambda
 %   X{r} is the Newton solution of row r. SKIPPED lists the data sets with
 %   n > MAXDIMENSION (dense n-by-n matrices are formed). The solvers of the
 %   benchmark are not called; this is a diagnostic of the problems only.
@@ -51,6 +64,11 @@ for d = 1:numel(cfg.datasets)
     end
     AtA = full(A' * A);
     colCurvature = full(sum(A.^2, 1)) / (4 * m);
+    [~, S, V] = svd(full(A), 'econ');
+    sv = diag(S);
+    r = sum(sv > max(m, n) * eps(sv(1)));
+    Vr = V(:, 1:r);
+    clear S V
     for q = 1:numel(lambdas)
         lambda = lambdas(q);
         clock = tic;
@@ -60,18 +78,23 @@ for d = 1:numel(cfg.datasets)
         [x, it, normF] = newton(problem, A, b, lambda, newtonTolerance, newtonMaxIterations);
         Js = jacobian(A, b, x, lambda);
         evs = eig(Js);
+        Jr = Vr' * Js * Vr;
+        evr = eig((Jr + Jr') / 2);
         rows(end+1, :) = {ds.name, rules{q}, lambda, m, n, cfg.addIntercept, ...
             lambda + min(colCurvature), ev0(1), ev0(end), it, normF, ...
             normF <= newtonTolerance, evs(1), evs(end), evs(end) / evs(1), ...
-            sum(evs <= 2 * lambda), sum(evs <= 10 * lambda), toc(clock)}; %#ok<AGROW>
+            sum(evs <= 2 * lambda), sum(evs <= 10 * lambda), ...
+            r, sv(end) / sv(1), lambda + sv(r)^2 / (4 * m), evr(1), ...
+            sum(evr <= 2 * lambda), sum(evr <= 10 * lambda), toc(clock)}; %#ok<AGROW>
         X{end+1, 1} = x; %#ok<AGROW>
     end
 end
-if isempty(rows), rows = cell(0, 18); end
-T = cell2table(rows,'VariableNames', {'dataset', 'lambda_rule', 'lambda', 'm', 'n', ...
+if isempty(rows), rows = cell(0, 24); end
+T = cell2table(rows, 'VariableNames', {'dataset', 'lambda_rule', 'lambda', 'm', 'n', ...
     'intercept', 'mu_coord', 'mu_upper', 'L_upper', 'newton_iterations', ...
     'newton_residual', 'newton_converged', 'mu_star', 'L_star', 'kappa_star', ...
-    'count_2lambda', 'count_10lambda', 'seconds'});
+    'count_2lambda', 'count_10lambda', 'rank_A', 'sigma_ratio', 'mu_range_upper', ...
+    'mu_star_range', 'count_range_2lambda', 'count_range_10lambda', 'seconds'});
 end
 
 function [x, k, normF] = newton(problem, A, b, lambda, tolerance, maxIterations)

@@ -1027,9 +1027,28 @@ for r = 1:2
     assert(T.mu_star(r) - lambda <= 1e-8 && T.count_2lambda(r) >= 1, ...
         'The column of tiny curvature does not give mu_star close to lambda.');
 end
+assert(all(T.rank_A == 7) && all(abs(T.mu_star_range - T.mu_star) <= 1e-12), ...
+    'A full-rank A must give rank n and mu_star_range = mu_star.');
 % data sets with n > maxDimension are skipped
 [T2, ~, skipped2] = logreg_curvature(cfg, 6);
 assert(height(T2) == 0 && isequal(skipped2, {'one'}), 'A data set with n > maxDimension was used.');
+% rank-deficient A (column 7 = column 1): J = lambda I on null(A), so mu_star = lambda,
+% while on range(A') the smallest eigenvalue is that of the reduced problem
+[A, b] = synthetic_logreg_data(43, 60, 6);
+A = [A, A(:, 1)];
+write_libsvm(fullfile(folder, 'two'), A, b);
+cfg.datasets = struct('name', 'two', 'file', 'two');
+cfg.lambdaPerSample = false;
+[T3, X3] = logreg_curvature(cfg, 1000);
+lambda = T3.lambda;
+assert(T3.rank_A == 6 && abs(T3.mu_star - lambda) <= 1e-14 && T3.mu_star_range > lambda + 1e-6 && ...
+    T3.mu_star_range <= T3.mu_range_upper + 1e-14, 'Rank deficiency is not handled as documented.');
+% the range(A') value equals the second-smallest eigenvalue of J(x*) here (null(A) has dimension 1)
+x = X3{1};
+s = 1 ./ (1 + exp(-(b .* (A * x))));
+J = full(A' * spdiags(s .* (1 - s), 0, 60, 60) * A) / 60 + lambda * eye(7);
+ev = eig((J + J') / 2);
+assert(abs(ev(2) - T3.mu_star_range) <= 1e-12, 'mu_star_range is not the eigenvalue on range(A'').');
 end
 
 function check_sensitivity_config()
