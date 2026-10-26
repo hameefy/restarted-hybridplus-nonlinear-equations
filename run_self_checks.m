@@ -30,6 +30,7 @@ checks = {
     @check_logreg_random_starts
     @check_logreg_sweep
     @check_logreg_large_1overm
+    @check_logreg_curvature
     @check_sensitivity_config
     @check_tuning_config
     @check_tuning_selection
@@ -987,6 +988,48 @@ assert(height(I) == 1 && I.n == 6 && abs(I.lambda - 1 / 80) <= 1e-15 && I.lambda
 export_logreg_outputs(cfg);
 assert(exist(fullfile(cfg.outputDirectory, 'histories_plots', 'history_LR_one_lambda1overm.pdf'), ...
     'file') == 2, 'History plot of the lambda = 1/m case missing.');
+end
+
+function check_logreg_curvature()
+% Synthetic data set with one column of tiny curvature (a single entry 1e-3),
+% so that the smallest eigenvalue of J(x*) is within 1e-8 of lambda.
+folder = fullfile(tempdir, sprintf('rhp_logreg_curv_%s', ...
+    char(datetime('now', 'Format', 'yyyyMMddHHmmssSSS'))));
+mkdir(folder);
+cleanup = onCleanup(@() rmdir(folder, 's'));
+[A, b] = synthetic_logreg_data(41, 60, 6);
+A = [A, sparse(1, 1, 1e-3, 60, 1)];
+write_libsvm(fullfile(folder, 'one'), A, b);
+cfg = struct('dataDirectory', folder, 'datasets', struct('name', 'one', 'file', 'one'), ...
+    'lambdas', 1e-2, 'lambdaPerSample', true, 'addIntercept', false);
+[T, X, skipped] = logreg_curvature(cfg, 1000);
+assert(height(T) == 2 && isempty(skipped) && isequal(T.lambda_rule, {'fixed'; '1/m'}) && ...
+    abs(T.lambda(2) - 1 / 60) <= 1e-15 && all(T.n == 7), 'Rows, lambdas or sizes are wrong.');
+for r = 1:2
+    lambda = T.lambda(r);
+    problem = logreg_problem(A, b, lambda);
+    x = X{r};
+    assert(T.newton_converged(r) && norm(problem.F(x)) <= 1e-12, 'Newton did not solve F = 0.');
+    % eigenvalues against a finite-difference Jacobian at x*
+    h = 1e-6; Jfd = zeros(7);
+    for i = 1:7
+        e = zeros(7, 1); e(i) = h;
+        Jfd(:, i) = (problem.F(x + e) - problem.F(x - e)) / (2 * h);
+    end
+    ev = eig((Jfd + Jfd') / 2);
+    assert(abs(ev(1) - T.mu_star(r)) <= 1e-7 && abs(ev(end) - T.L_star(r)) <= 1e-7, ...
+        'mu_star or L_star differ from the eigenvalues of the Jacobian.');
+    % lambda <= mu_star <= mu_upper <= mu_coord, L_star <= L_upper = c1
+    assert(lambda <= T.mu_star(r) && T.mu_star(r) <= T.mu_upper(r) + 1e-14 && ...
+        T.mu_upper(r) <= T.mu_coord(r) + 1e-14 && T.L_star(r) <= T.L_upper(r) + 1e-14, ...
+        'The curvature bounds are not ordered.');
+    assert(abs(T.L_upper(r) - (lambda + norm(full(A))^2 / 240)) <= 1e-12, 'L_upper is not c1.');
+    assert(T.mu_star(r) - lambda <= 1e-8 && T.count_2lambda(r) >= 1, ...
+        'The column of tiny curvature does not give mu_star close to lambda.');
+end
+% data sets with n > maxDimension are skipped
+[T2, ~, skipped2] = logreg_curvature(cfg, 6);
+assert(height(T2) == 0 && isequal(skipped2, {'one'}), 'A data set with n > maxDimension was used.');
 end
 
 function check_sensitivity_config()
