@@ -114,6 +114,20 @@ s = strrep(s, 'sigma', '$\sigma$');
 s = strrep(s, 'rho', '$\rho$');
 end
 
+function s = legend_label(level)
+% Legend text in the notation of the paper (TeX interpreter). 'default' is a
+% reserved word of LEGEND and would be shown as an empty entry.
+s = regexprep(level, '^default$', 'default values');
+s = regexprep(s, '^(sigma|rho) = ', '\\$1 = ');
+s = regexprep(s, '^eta_k = ', '\\eta_k = ');
+s = strrep(s, '0.01*2^-k', '0.01\cdot2^{-k}');
+s = strrep(s, '2^-k', '2^{-k}');
+s = regexprep(s, '^(unit|secant)$', '$1 rule');
+s = regexprep(s, '1e\+?(-?)0*(\d+)', '10^{$1$2}');
+s = strrep(s, '\sigma = 0.0001', '\sigma = 10^{-4}');
+s = strrep(s, '\sigma = 0.001', '\sigma = 10^{-3}');
+end
+
 function plot_profile(prof, labels, base)
 tauMax = max([prof.tau; 2]) * 1.05;
 tauPlot = [prof.tau; tauMax];
@@ -129,7 +143,8 @@ for s = 1:size(rhoPlot, 2)
 end
 xlim(ax, [1, tauMax]); ylim(ax, [0, 1.02]);
 xlabel(ax, '\tau'); ylabel(ax, '\rho_s(\tau)');
-legend(ax, labels, 'Location', 'southeast', 'Interpreter', 'none', 'FontSize', 11);
+legend(ax, cellfun(@legend_label, labels, 'UniformOutput', false), ...
+    'Location', 'southeast', 'Interpreter', 'tex', 'FontSize', 11);
 exportgraphics(fig, [base '.pdf'], 'ContentType', 'vector', 'Padding', 6);
 exportgraphics(fig, [base '.png'], 'Resolution', 200, 'Padding', 6);
 close(fig);
