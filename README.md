@@ -2,7 +2,9 @@
 
 This repository contains the MATLAB code and the complete benchmark results for the paper
 
-> H. Mohammad and H. Choi, *Restarted hybrid method with bounded diagonal scaling for nonlinear equations* (submitted).
+> H. Mohammad, H. Choi and A. H. Ibrahim, *A restarted derivative-free hybrid Hestenes–Stiefel/Polak–Ribière–Polyak method for large-scale nonlinear equations* (submitted to *Numerical Algorithms*).
+
+**Results reported in the paper.** The nonlinear-equation benchmark of the paper (Section 6, Tables 1–5, Figs. 1–4 and Online Resource 1) uses the tuned run in `results_main_tuned/` (`raw_runs.csv`, `tables/`, `paper_profiles/`). The folder `results/` holds the first-round run and is kept for reference. The logistic regression study of the paper was run in Python; its notebook and results are at https://github.com/ibrahimkarym/Project_Restarted_Hybrid_Plus. The MATLAB logistic regression scripts in this repository are exploratory and are not reported in the paper.
 
 It compares four solvers on the same benchmark suite: restarted hybridplus, hybridplus_cr, dprpplus and gnbfgs. Every table and figure of the paper's numerical section is generated from a single raw log, `results/raw_runs.csv`.
 
@@ -40,7 +42,7 @@ Steps 5–7 stop with an error unless `hybridplus_parameters.m` agrees with `res
 
 ## 1. Quick start
 
-**The results reported in the paper are in `results/`.** To regenerate their tables and figures without rerunning anything:
+**The results reported in the paper are in `results_main_tuned/`** (see the top of this README); `results/` is the first-round run. To regenerate the tables and figures of `results/` without rerunning anything:
 
 ```matlab
 cd <path>/restarted-hybridplus-nonlinear-equations

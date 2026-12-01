@@ -1,0 +1,14 @@
+solver,status,GroupCount,Percent
+dfsane,max_function_evaluations,27,0.906040268456376
+dfsane,max_iterations,7,0.23489932885906
+dfsane,success,562,18.8590604026846
+dprpplus,max_function_evaluations,211,7.08053691275168
+dprpplus,success,385,12.9194630872483
+ds_restarted_hybridplus,max_function_evaluations,26,0.87248322147651
+ds_restarted_hybridplus,success,570,19.1275167785235
+gnbfgs,invalid_trial_point,4,0.134228187919463
+gnbfgs,max_function_evaluations,66,2.21476510067114
+gnbfgs,not_run_dimension_cap,298,10
+gnbfgs,success,228,7.6510067114094
+restarted_hybridplus,max_function_evaluations,26,0.87248322147651
+restarted_hybridplus,success,570,19.1275167785235
